@@ -5,9 +5,13 @@ import com.pocketpilot.core.money.Money
 import com.pocketpilot.core.money.sumOrZero
 import com.pocketpilot.core.ui.charts.CashFlowPoint
 import com.pocketpilot.data.repository.FinanceRepository
+import com.pocketpilot.domain.analytics.AnalyticsDateRange
+import com.pocketpilot.domain.analytics.AnalyticsEngine
+import com.pocketpilot.domain.analytics.AnalyticsFilter
 import com.pocketpilot.domain.budget.BudgetEngine
 import com.pocketpilot.domain.csv.CsvImportResult
-import com.pocketpilot.domain.model.TransactionKind
+import com.pocketpilot.domain.goals.SavingsGoalEngine
+import com.pocketpilot.domain.wellness.WellnessEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,67 +36,70 @@ class DashboardViewModel(
                     repository.observeAccountSummary(currency),
                     repository.observeTransactions(),
                     repository.observeBudgets(),
-                ) { summary, transactions, budgets ->
-                    val inrTx = transactions.filter { it.amount.currency == currency }
-                    val income = inrTx.filter { it.kind == TransactionKind.INCOME }.map { it.amount }.sumOrZero(currency)
-                    val expenses = inrTx.filter { it.kind == TransactionKind.EXPENSE }.map { it.amount }.sumOrZero(currency)
-                    val savings = income - expenses
-                    val rate = if (income.isPositive) (savings.ratioBasisPointsOf(income) / 100).coerceIn(0, 100) else 0
-
-                    val breakdown = inrTx
-                        .filter { it.kind == TransactionKind.EXPENSE }
-                        .groupBy { it.categoryName to it.categoryColorHex }
-                        .map { (cat, list) ->
-                            DashboardExpenseCategory(
-                                name = cat.first,
-                                amount = list.map { it.amount }.sumOrZero(currency),
-                                colorHex = cat.second,
-                            )
-                        }
-                        .sortedByDescending { it.amount.minorUnits }
-
-                    val recent = inrTx.take(5).map { tx ->
-                        DashboardTransactionItem(
-                            id = tx.id,
-                            title = tx.title,
-                            category = tx.categoryName,
-                            dateLabel = tx.accountName,
-                            amount = tx.amount,
-                            isIncome = tx.kind == TransactionKind.INCOME,
-                        )
-                    }
-
+                    repository.observeSavingsGoals(),
+                    repository.observeAllGoalContributions(),
+                ) { summary, transactions, budgets, goals, contributions ->
+                    val nowMs = Clock.System.now().toEpochMilliseconds()
                     val budgetOverview = BudgetEngine.evaluateAll(
                         budgets = budgets,
                         transactions = transactions,
-                        nowEpochMs = Clock.System.now().toEpochMilliseconds(),
+                        nowEpochMs = nowMs,
+                        currency = currency,
+                    )
+                    val analytics = AnalyticsEngine.analyze(
+                        transactions = transactions,
+                        budgetEvaluations = budgetOverview.evaluations,
+                        filter = AnalyticsFilter(dateRange = AnalyticsDateRange.THIS_MONTH, currency = currency),
+                        nowEpochMs = nowMs,
+                    )
+                    val goalEvaluations = goals.map { goal ->
+                        SavingsGoalEngine.evaluate(goal, contributions, nowMs)
+                    }
+                    val wellness = WellnessEngine.evaluate(
+                        analytics = analytics,
+                        budgetOverview = budgetOverview,
+                        goalEvaluations = goalEvaluations,
                         currency = currency,
                     )
 
+                    val recent = transactions
+                        .filter { it.amount.currency == currency }
+                        .take(5)
+                        .map { tx ->
+                            DashboardTransactionItem(
+                                id = tx.id,
+                                title = tx.title,
+                                category = tx.categoryName,
+                                dateLabel = tx.accountName,
+                                amount = tx.amount,
+                                isIncome = tx.kind == com.pocketpilot.domain.model.TransactionKind.INCOME,
+                            )
+                        }
+
                     Triple(
-                        Triple(summary, income, expenses),
-                        Triple(savings, rate, breakdown),
-                        Triple(recent, budgetOverview, Unit),
+                        Triple(summary, analytics, budgetOverview),
+                        Triple(goalEvaluations, wellness, recent),
+                        Unit,
                     )
-                }.collect { (accTriple, metricsTriple, tailTriple) ->
-                    val (summary, income, expenses) = accTriple
-                    val (savings, rate, breakdown) = metricsTriple
-                    val (recent, budgetOverview, _) = tailTriple
+                }.collect { (firstTriple, secondTriple, _) ->
+                    val (summary, analytics, budgetOverview) = firstTriple
+                    val (goalEvaluations, wellness, recent) = secondTriple
                     _uiState.update { current ->
-                        val updatedCashFlow = current.cashFlowHistory.dropLast(1) + CashFlowPoint(
-                            label = "Dec",
-                            incomeMinor = income.minorUnits,
-                            expenseMinor = expenses.minorUnits,
-                        )
                         current.copy(
                             netWorth = summary.netWorth,
                             availableBalance = summary.availableBalance,
-                            monthlyIncome = income,
-                            monthlyExpenses = expenses,
-                            monthlySavings = savings,
-                            savingsRatePercent = rate,
-                            cashFlowHistory = updatedCashFlow,
-                            expenseBreakdown = if (breakdown.isNotEmpty()) breakdown else current.expenseBreakdown,
+                            monthlyIncome = analytics.totalIncome,
+                            monthlyExpenses = analytics.totalExpenses,
+                            monthlySavings = analytics.netSavings,
+                            savingsRatePercent = analytics.savingsRatePercent,
+                            cashFlowHistory = analytics.monthlyCashFlow,
+                            expenseBreakdown = analytics.categoryBreakdown.map {
+                                DashboardExpenseCategory(
+                                    name = it.categoryName,
+                                    amount = it.amount,
+                                    colorHex = it.colorHex,
+                                )
+                            },
                             recentTransactions = recent,
                             budgets = budgetOverview.evaluations.map { eval ->
                                 DashboardBudgetItem(
@@ -106,9 +113,21 @@ class DashboardViewModel(
                             overallBudgetUtilizationPercent = budgetOverview.overallUtilizationBasisPoints / 100,
                             remainingBudget = budgetOverview.totalRemaining,
                             overspendingAlertCount = budgetOverview.warningCount + budgetOverview.exceededCount,
-                            aiSummary = "Your savings rate is $rate% (${savings.format()} net). " +
-                                "Budget utilization: ${budgetOverview.overallUtilizationBasisPoints / 100}% " +
-                                "(${budgetOverview.totalRemaining.format()} remaining).",
+                            savingsGoals = goalEvaluations.map { eval ->
+                                DashboardGoalItem(
+                                    id = eval.goal.id,
+                                    title = eval.goal.title,
+                                    saved = eval.goal.currentSavedAmount,
+                                    target = eval.goal.targetAmount,
+                                    targetDateLabel = eval.estimatedCompletionLabel,
+                                )
+                            },
+                            wellnessScore = wellness.totalScore,
+                            wellnessBand = wellness.bandLabel,
+                            wellnessTopAction = wellness.recommendations.firstOrNull() ?: "",
+                            aiSummary = "Savings rate: ${analytics.savingsRatePercent}% (${analytics.netSavings.format()}). " +
+                                "Habit Wellness: ${wellness.totalScore}/100 (${wellness.bandLabel}). " +
+                                "Budget utilization: ${budgetOverview.overallUtilizationBasisPoints / 100}%.",
                         )
                     }
                 }

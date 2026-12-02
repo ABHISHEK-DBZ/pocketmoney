@@ -66,20 +66,28 @@ import com.pocketpilot.data.db.DatabaseFactory
 import com.pocketpilot.data.db.createPlatformSqlDriver
 import com.pocketpilot.data.repository.FinanceRepository
 import com.pocketpilot.data.repository.SqlDelightFinanceRepository
-import com.pocketpilot.domain.budget.BudgetDefinition
+import com.pocketpilot.domain.analytics.AnalyticsEngine
+import com.pocketpilot.domain.analytics.AnalyticsFilter
 import com.pocketpilot.domain.budget.BudgetEngine
 import com.pocketpilot.domain.budget.BudgetOverview
+import com.pocketpilot.domain.goals.GoalEvaluation
+import com.pocketpilot.domain.goals.SavingsGoalEngine
 import com.pocketpilot.domain.model.AccountSummary
 import com.pocketpilot.domain.model.TransactionFilter
 import com.pocketpilot.domain.model.TransactionSort
+import com.pocketpilot.domain.wellness.WellnessEngine
+import com.pocketpilot.domain.wellness.WellnessReport
 import com.pocketpilot.feature.accounts.AccountsScreen
+import com.pocketpilot.feature.analytics.AnalyticsScreen
 import com.pocketpilot.feature.budgets.BudgetsScreen
 import com.pocketpilot.feature.csvimport.CsvImportScreen
 import com.pocketpilot.feature.dashboard.DashboardScreen
 import com.pocketpilot.feature.dashboard.DashboardUiState
 import com.pocketpilot.feature.dashboard.DashboardViewModel
+import com.pocketpilot.feature.goals.SavingsGoalsScreen
 import com.pocketpilot.feature.navigation.PocketPilotDestination
 import com.pocketpilot.feature.transactions.TransactionsScreen
+import com.pocketpilot.feature.wellness.WellnessScreen
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
 
@@ -167,6 +175,36 @@ fun PocketPilotApp() {
                     )
                 }
 
+                var showArchivedGoals by remember { mutableStateOf(false) }
+                val goals by remember(repo, showArchivedGoals) {
+                    repo.observeSavingsGoals(includeArchived = showArchivedGoals)
+                }.collectAsState(initial = emptyList())
+                val goalContributions by remember(repo) {
+                    repo.observeAllGoalContributions()
+                }.collectAsState(initial = emptyList())
+                val goalEvaluations = remember(goals, goalContributions) {
+                    val nowMs = Clock.System.now().toEpochMilliseconds()
+                    goals.map { SavingsGoalEngine.evaluate(it, goalContributions, nowMs) }
+                }
+
+                var analyticsFilter by remember { mutableStateOf(AnalyticsFilter()) }
+                val analyticsReport = remember(allTransactions, budgetOverview, analyticsFilter) {
+                    AnalyticsEngine.analyze(
+                        transactions = allTransactions,
+                        budgetEvaluations = budgetOverview.evaluations,
+                        filter = analyticsFilter,
+                        nowEpochMs = Clock.System.now().toEpochMilliseconds(),
+                    )
+                }
+                val wellnessReport = remember(analyticsReport, budgetOverview, goalEvaluations) {
+                    WellnessEngine.evaluate(
+                        analytics = analyticsReport,
+                        budgetOverview = budgetOverview,
+                        goalEvaluations = goalEvaluations,
+                        currency = CurrencyCode.INR,
+                    )
+                }
+
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
@@ -193,6 +231,13 @@ fun PocketPilotApp() {
                             onTxFilterChange = { txFilter = it },
                             onTxSortChange = { txSort = it },
                             budgetOverview = budgetOverview,
+                            goalEvaluations = goalEvaluations,
+                            showArchivedGoals = showArchivedGoals,
+                            onToggleShowArchivedGoals = { showArchivedGoals = it },
+                            analyticsReport = analyticsReport,
+                            analyticsFilter = analyticsFilter,
+                            onAnalyticsFilterChange = { analyticsFilter = it },
+                            wellnessReport = wellnessReport,
                             onNavigate = { selectedDestination = it },
                             onNavigateHome = { selectedDestination = PocketPilotDestination.HOME },
                         )
@@ -440,6 +485,13 @@ private fun DestinationContent(
     onTxFilterChange: (TransactionFilter) -> Unit,
     onTxSortChange: (TransactionSort) -> Unit,
     budgetOverview: BudgetOverview,
+    goalEvaluations: List<GoalEvaluation>,
+    showArchivedGoals: Boolean,
+    onToggleShowArchivedGoals: (Boolean) -> Unit,
+    analyticsReport: com.pocketpilot.domain.analytics.AnalyticsReport,
+    analyticsFilter: AnalyticsFilter,
+    onAnalyticsFilterChange: (AnalyticsFilter) -> Unit,
+    wellnessReport: WellnessReport,
     onNavigate: (PocketPilotDestination) -> Unit,
     onNavigateHome: () -> Unit,
 ) {
@@ -452,6 +504,7 @@ private fun DestinationContent(
             onToggleWidget = dashboardViewModel::setWidgetVisible,
             onQuickImportCsv = { onNavigate(PocketPilotDestination.CSV_IMPORT) },
             onQuickCreateBudget = { onNavigate(PocketPilotDestination.BUDGETS) },
+            onQuickOpenWellness = { onNavigate(PocketPilotDestination.WELLNESS) },
         )
 
         PocketPilotDestination.ACCOUNTS -> AccountsScreen(
@@ -491,6 +544,27 @@ private fun DestinationContent(
             categories = categories,
             repository = repository,
             isSensitiveHidden = dashboardState.isSensitiveHidden,
+        )
+
+        PocketPilotDestination.SAVINGS_GOALS -> SavingsGoalsScreen(
+            evaluations = goalEvaluations,
+            accounts = accounts,
+            showArchived = showArchivedGoals,
+            onToggleShowArchived = onToggleShowArchivedGoals,
+            repository = repository,
+            isSensitiveHidden = dashboardState.isSensitiveHidden,
+        )
+
+        PocketPilotDestination.ANALYTICS -> AnalyticsScreen(
+            report = analyticsReport,
+            filter = analyticsFilter,
+            accounts = accounts,
+            onFilterChange = onAnalyticsFilterChange,
+            isSensitiveHidden = dashboardState.isSensitiveHidden,
+        )
+
+        PocketPilotDestination.WELLNESS -> WellnessScreen(
+            report = wellnessReport,
         )
 
         else -> Box(

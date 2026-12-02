@@ -52,6 +52,7 @@ fun DashboardScreen(
     onToggleWidget: (DashboardWidget, Boolean) -> Unit,
     onQuickImportCsv: () -> Unit = {},
     onQuickCreateBudget: () -> Unit = {},
+    onQuickOpenWellness: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = PocketPilotThemeTokens.colors
@@ -202,27 +203,42 @@ fun DashboardScreen(
                     borderColor = colors.emeraldAccent.copy(alpha = 0.45f),
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            tint = colors.emeraldAccent,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            text = "PocketPilot AI Summary",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.emeraldAccent,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = colors.emeraldAccent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = "PocketPilot AI & Habit Wellness (${state.wellnessScore}/100)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.emeraldAccent,
+                            )
+                        }
+                        PocketSecondaryButton(text = "Wellness", onClick = onQuickOpenWellness)
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = if (masked) "Sensitive figures hidden. Disable privacy mask to view AI breakdown." else state.aiSummary,
+                        text = if (masked) "Sensitive figures hidden. Disable privacy mask to view breakdown." else state.aiSummary,
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary,
                     )
+                    if (!masked && state.wellnessTopAction.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Recommended: ${state.wellnessTopAction}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.infoBlue,
+                        )
+                    }
                 }
             }
         }

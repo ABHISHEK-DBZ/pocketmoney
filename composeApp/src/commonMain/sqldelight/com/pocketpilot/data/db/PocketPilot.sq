@@ -100,12 +100,30 @@ CREATE TABLE IF NOT EXISTS Budget (
 CREATE TABLE IF NOT EXISTS SavingsGoal (
     id TEXT NOT NULL PRIMARY KEY,
     title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    template TEXT NOT NULL DEFAULT 'CUSTOM', -- EMERGENCY_FUND, LAPTOP, EDUCATION, TRAVEL, CUSTOM
     target_minor INTEGER NOT NULL,
     current_saved_minor INTEGER NOT NULL,
     currency_code TEXT NOT NULL,
-    target_date_epoch_ms INTEGER NOT NULL,
+    target_date_epoch_ms INTEGER,
+    contribution_frequency TEXT NOT NULL DEFAULT 'MONTHLY', -- MONTHLY, WEEKLY
     monthly_contribution_minor INTEGER NOT NULL DEFAULT 0,
+    priority INTEGER NOT NULL DEFAULT 2, -- 1=HIGH, 2=MEDIUM, 3=LOW
+    status TEXT NOT NULL DEFAULT 'ACTIVE', -- ACTIVE, PAUSED, COMPLETED, ARCHIVED
     created_at_epoch_ms INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS GoalContribution (
+    id TEXT NOT NULL PRIMARY KEY,
+    goal_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    amount_minor INTEGER NOT NULL,
+    currency_code TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    contributed_at_epoch_ms INTEGER NOT NULL,
+    created_at_epoch_ms INTEGER NOT NULL,
+    FOREIGN KEY (goal_id) REFERENCES SavingsGoal(id) ON DELETE CASCADE,
+    FOREIGN KEY (account_id) REFERENCES FinancialAccount(id) ON DELETE RESTRICT
 );
 
 CREATE TABLE IF NOT EXISTS Bill (
@@ -291,3 +309,64 @@ WHERE id = ?;
 
 deleteBudgetById:
 DELETE FROM Budget WHERE id = ?;
+
+-- Savings Goal & Contribution Queries
+CREATE INDEX IF NOT EXISTS idx_goal_status ON SavingsGoal(status, priority ASC);
+CREATE INDEX IF NOT EXISTS idx_goal_contrib_goal ON GoalContribution(goal_id, contributed_at_epoch_ms DESC);
+
+selectAllGoals:
+SELECT * FROM SavingsGoal ORDER BY priority ASC, created_at_epoch_ms ASC;
+
+selectGoalById:
+SELECT * FROM SavingsGoal WHERE id = ?;
+
+insertGoal:
+INSERT INTO SavingsGoal(
+    id, title, description, template, target_minor, current_saved_minor,
+    currency_code, target_date_epoch_ms, contribution_frequency,
+    monthly_contribution_minor, priority, status, created_at_epoch_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+updateGoal:
+UPDATE SavingsGoal
+SET title = ?, description = ?, template = ?, target_minor = ?,
+    target_date_epoch_ms = ?, contribution_frequency = ?,
+    monthly_contribution_minor = ?, priority = ?, status = ?
+WHERE id = ?;
+
+updateGoalSavedAmountAndStatus:
+UPDATE SavingsGoal
+SET current_saved_minor = ?, status = ?
+WHERE id = ?;
+
+deleteGoalById:
+DELETE FROM SavingsGoal WHERE id = ?;
+
+selectContributionsForGoal:
+SELECT
+    gc.*,
+    a.name AS account_name
+FROM GoalContribution gc
+INNER JOIN FinancialAccount a ON gc.account_id = a.id
+WHERE gc.goal_id = ?
+ORDER BY gc.contributed_at_epoch_ms DESC;
+
+selectAllGoalContributions:
+SELECT
+    gc.*,
+    a.name AS account_name
+FROM GoalContribution gc
+INNER JOIN FinancialAccount a ON gc.account_id = a.id
+ORDER BY gc.contributed_at_epoch_ms DESC;
+
+selectContributionById:
+SELECT * FROM GoalContribution WHERE id = ?;
+
+insertGoalContribution:
+INSERT INTO GoalContribution(
+    id, goal_id, account_id, amount_minor, currency_code, note,
+    contributed_at_epoch_ms, created_at_epoch_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteGoalContributionById:
+DELETE FROM GoalContribution WHERE id = ?;

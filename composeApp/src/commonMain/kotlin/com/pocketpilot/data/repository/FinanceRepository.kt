@@ -8,6 +8,12 @@ import com.pocketpilot.core.money.sumOrZero
 import com.pocketpilot.data.db.PocketPilotDatabase
 import com.pocketpilot.domain.budget.BudgetDefinition
 import com.pocketpilot.domain.budget.BudgetPeriod
+import com.pocketpilot.domain.goals.ContributionFrequency
+import com.pocketpilot.domain.goals.GoalContribution
+import com.pocketpilot.domain.goals.GoalPriority
+import com.pocketpilot.domain.goals.GoalStatus
+import com.pocketpilot.domain.goals.GoalTemplate
+import com.pocketpilot.domain.goals.SavingsGoal
 import com.pocketpilot.domain.model.AccountSummary
 import com.pocketpilot.domain.model.AccountType
 import com.pocketpilot.domain.model.Category
@@ -51,6 +57,47 @@ interface FinanceRepository {
     )
 
     suspend fun deleteBudget(budgetId: String)
+
+    fun observeSavingsGoals(includeArchived: Boolean = false): Flow<List<SavingsGoal>>
+    fun observeAllGoalContributions(): Flow<List<GoalContribution>>
+
+    suspend fun createSavingsGoal(
+        title: String,
+        description: String,
+        template: GoalTemplate,
+        targetAmount: Money,
+        initialSavedAmount: Money = Money.zero(targetAmount.currency),
+        targetDateEpochMs: Long? = null,
+        contributionFrequency: ContributionFrequency = ContributionFrequency.MONTHLY,
+        plannedContribution: Money = Money.zero(targetAmount.currency),
+        priority: GoalPriority = GoalPriority.MEDIUM,
+    ): SavingsGoal
+
+    suspend fun updateSavingsGoal(
+        goalId: String,
+        title: String,
+        description: String,
+        template: GoalTemplate,
+        targetAmount: Money,
+        targetDateEpochMs: Long?,
+        contributionFrequency: ContributionFrequency,
+        plannedContribution: Money,
+        priority: GoalPriority,
+        status: GoalStatus,
+    )
+
+    suspend fun setGoalStatus(goalId: String, status: GoalStatus)
+    suspend fun deleteSavingsGoal(goalId: String)
+
+    suspend fun addGoalContribution(
+        goalId: String,
+        accountId: String,
+        amount: Money,
+        note: String = "",
+        contributedAtEpochMs: Long = Clock.System.now().toEpochMilliseconds(),
+    ): GoalContribution
+
+    suspend fun removeGoalContribution(contributionId: String)
 
     suspend fun seedStarterDataIfEmpty()
 
@@ -337,6 +384,227 @@ class SqlDelightFinanceRepository(
         db.pocketPilotQueries.deleteBudgetById(budgetId)
     }
 
+    override fun observeSavingsGoals(includeArchived: Boolean): Flow<List<SavingsGoal>> =
+        db.pocketPilotQueries.selectAllGoals()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                rows.map { row ->
+                    val currency = CurrencyCode.fromCode(row.currency_code)
+                    SavingsGoal(
+                        id = row.id,
+                        title = row.title,
+                        description = row.description,
+                        template = GoalTemplate.fromString(row.template),
+                        targetAmount = Money(row.target_minor, currency),
+                        currentSavedAmount = Money(row.current_saved_minor, currency),
+                        targetDateEpochMs = row.target_date_epoch_ms,
+                        contributionFrequency = ContributionFrequency.fromString(row.contribution_frequency),
+                        plannedContribution = Money(row.monthly_contribution_minor, currency),
+                        priority = GoalPriority.fromRank(row.priority.toInt()),
+                        status = GoalStatus.fromString(row.status),
+                        createdAtEpochMs = row.created_at_epoch_ms,
+                    )
+                }.filter { includeArchived || it.status != GoalStatus.ARCHIVED }
+            }
+
+    override fun observeAllGoalContributions(): Flow<List<GoalContribution>> =
+        db.pocketPilotQueries.selectAllGoalContributions()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                rows.map { row ->
+                    GoalContribution(
+                        id = row.id,
+                        goalId = row.goal_id,
+                        accountId = row.account_id,
+                        accountName = row.account_name,
+                        amount = Money(row.amount_minor, CurrencyCode.fromCode(row.currency_code)),
+                        note = row.note,
+                        contributedAtEpochMs = row.contributed_at_epoch_ms,
+                    )
+                }
+            }
+
+    override suspend fun createSavingsGoal(
+        title: String,
+        description: String,
+        template: GoalTemplate,
+        targetAmount: Money,
+        initialSavedAmount: Money,
+        targetDateEpochMs: Long?,
+        contributionFrequency: ContributionFrequency,
+        plannedContribution: Money,
+        priority: GoalPriority,
+    ): SavingsGoal {
+        val cleanTitle = title.trim()
+        require(cleanTitle.isNotEmpty()) { "Goal title cannot be empty" }
+        require(targetAmount.isPositive) { "Target amount must be positive" }
+        require(!initialSavedAmount.isNegative) { "Initial saved amount cannot be negative" }
+        require(initialSavedAmount.currency == targetAmount.currency) { "Goal currencies must match" }
+        require(plannedContribution.currency == targetAmount.currency) { "Planned contribution currency must match" }
+
+        val now = Clock.System.now().toEpochMilliseconds()
+        val id = nextId("goal")
+        val initialStatus = if (initialSavedAmount >= targetAmount) GoalStatus.COMPLETED else GoalStatus.ACTIVE
+
+        db.pocketPilotQueries.insertGoal(
+            id = id,
+            title = cleanTitle,
+            description = description.trim(),
+            template = template.name,
+            target_minor = targetAmount.minorUnits,
+            current_saved_minor = initialSavedAmount.minorUnits,
+            currency_code = targetAmount.currency.code,
+            target_date_epoch_ms = targetDateEpochMs,
+            contribution_frequency = contributionFrequency.name,
+            monthly_contribution_minor = plannedContribution.minorUnits,
+            priority = priority.rank.toLong(),
+            status = initialStatus.name,
+            created_at_epoch_ms = now,
+        )
+        return SavingsGoal(
+            id = id,
+            title = cleanTitle,
+            description = description.trim(),
+            template = template,
+            targetAmount = targetAmount,
+            currentSavedAmount = initialSavedAmount,
+            targetDateEpochMs = targetDateEpochMs,
+            contributionFrequency = contributionFrequency,
+            plannedContribution = plannedContribution,
+            priority = priority,
+            status = initialStatus,
+            createdAtEpochMs = now,
+        )
+    }
+
+    override suspend fun updateSavingsGoal(
+        goalId: String,
+        title: String,
+        description: String,
+        template: GoalTemplate,
+        targetAmount: Money,
+        targetDateEpochMs: Long?,
+        contributionFrequency: ContributionFrequency,
+        plannedContribution: Money,
+        priority: GoalPriority,
+        status: GoalStatus,
+    ) {
+        val cleanTitle = title.trim()
+        require(cleanTitle.isNotEmpty()) { "Goal title cannot be empty" }
+        require(targetAmount.isPositive) { "Target amount must be positive" }
+        require(plannedContribution.currency == targetAmount.currency) { "Planned contribution currency must match" }
+
+        db.pocketPilotQueries.updateGoal(
+            title = cleanTitle,
+            description = description.trim(),
+            template = template.name,
+            target_minor = targetAmount.minorUnits,
+            target_date_epoch_ms = targetDateEpochMs,
+            contribution_frequency = contributionFrequency.name,
+            monthly_contribution_minor = plannedContribution.minorUnits,
+            priority = priority.rank.toLong(),
+            status = status.name,
+            id = goalId,
+        )
+    }
+
+    override suspend fun setGoalStatus(goalId: String, status: GoalStatus) {
+        val row = db.pocketPilotQueries.selectGoalById(goalId).executeAsOneOrNull() ?: return
+        db.pocketPilotQueries.updateGoalSavedAmountAndStatus(
+            current_saved_minor = row.current_saved_minor,
+            status = status.name,
+            id = goalId,
+        )
+    }
+
+    override suspend fun deleteSavingsGoal(goalId: String) {
+        db.pocketPilotQueries.deleteGoalById(goalId)
+    }
+
+    override suspend fun addGoalContribution(
+        goalId: String,
+        accountId: String,
+        amount: Money,
+        note: String,
+        contributedAtEpochMs: Long,
+    ): GoalContribution {
+        require(amount.isPositive) { "Contribution amount must be positive" }
+        val now = Clock.System.now().toEpochMilliseconds()
+        val id = nextId("gcontrib")
+        lateinit var accountName: String
+
+        db.transaction {
+            val goal = db.pocketPilotQueries.selectGoalById(goalId).executeAsOneOrNull()
+                ?: throw IllegalArgumentException("Savings goal not found")
+            val account = db.pocketPilotQueries.selectAccountById(accountId).executeAsOneOrNull()
+                ?: throw IllegalArgumentException("Account not found")
+
+            val goalCurrency = CurrencyCode.fromCode(goal.currency_code)
+            val accCurrency = CurrencyCode.fromCode(account.currency_code)
+            require(goalCurrency == amount.currency && accCurrency == amount.currency) {
+                "Contribution currency (${amount.currency.code}) must match goal (${goalCurrency.code}) and account (${accCurrency.code})"
+            }
+
+            val updatedSaved = goal.current_saved_minor + amount.minorUnits
+            val updatedStatus = if (updatedSaved >= goal.target_minor) {
+                GoalStatus.COMPLETED.name
+            } else {
+                goal.status
+            }
+
+            db.pocketPilotQueries.insertGoalContribution(
+                id = id,
+                goal_id = goalId,
+                account_id = accountId,
+                amount_minor = amount.minorUnits,
+                currency_code = amount.currency.code,
+                note = note.trim(),
+                contributed_at_epoch_ms = contributedAtEpochMs,
+                created_at_epoch_ms = now,
+            )
+            db.pocketPilotQueries.updateGoalSavedAmountAndStatus(
+                current_saved_minor = updatedSaved,
+                status = updatedStatus,
+                id = goalId,
+            )
+            accountName = account.name
+        }
+
+        return GoalContribution(
+            id = id,
+            goalId = goalId,
+            accountId = accountId,
+            accountName = accountName,
+            amount = amount,
+            note = note.trim(),
+            contributedAtEpochMs = contributedAtEpochMs,
+        )
+    }
+
+    override suspend fun removeGoalContribution(contributionId: String) {
+        db.transaction {
+            val contrib = db.pocketPilotQueries.selectContributionById(contributionId).executeAsOneOrNull()
+                ?: return@transaction
+            val goal = db.pocketPilotQueries.selectGoalById(contrib.goal_id).executeAsOneOrNull()
+            if (goal != null) {
+                val updatedSaved = (goal.current_saved_minor - contrib.amount_minor).coerceAtLeast(0L)
+                val updatedStatus = if (goal.status == GoalStatus.COMPLETED.name && updatedSaved < goal.target_minor) {
+                    GoalStatus.ACTIVE.name
+                } else {
+                    goal.status
+                }
+                db.pocketPilotQueries.updateGoalSavedAmountAndStatus(
+                    current_saved_minor = updatedSaved,
+                    status = updatedStatus,
+                    id = goal.id,
+                )
+            }
+            db.pocketPilotQueries.deleteGoalContributionById(contributionId)
+        }
+    }
+
     override suspend fun seedStarterDataIfEmpty() {
         val existingCategories = db.pocketPilotQueries.selectAllCategories().executeAsList()
         if (existingCategories.isEmpty()) {
@@ -456,6 +724,37 @@ class SqlDelightFinanceRepository(
                 period = BudgetPeriod.MONTHLY,
                 limit = Money.ofMajor(1_600, currency),
                 rolloverEnabled = false,
+            )
+
+            val emergency = createSavingsGoal(
+                title = "Emergency Fund (6 Months)",
+                description = "Liquid safety net for unexpected expenses",
+                template = GoalTemplate.EMERGENCY_FUND,
+                targetAmount = Money.ofMajor(3_00_000, currency),
+                initialSavedAmount = Money.ofMajor(1_80_000, currency),
+                targetDateEpochMs = now + 150 * dayMs,
+                contributionFrequency = ContributionFrequency.MONTHLY,
+                plannedContribution = Money.ofMajor(15_000, currency),
+                priority = GoalPriority.HIGH,
+            )
+            addGoalContribution(
+                goalId = emergency.id,
+                accountId = savings.id,
+                amount = Money.ofMajor(15_000, currency),
+                note = "December monthly contribution",
+                contributedAtEpochMs = now - 2 * dayMs,
+            )
+
+            createSavingsGoal(
+                title = "Workstation Laptop",
+                description = "Upgrade development laptop",
+                template = GoalTemplate.LAPTOP,
+                targetAmount = Money.ofMajor(1_10_000, currency),
+                initialSavedAmount = Money.ofMajor(55_000, currency),
+                targetDateEpochMs = now + 180 * dayMs,
+                contributionFrequency = ContributionFrequency.MONTHLY,
+                plannedContribution = Money.ofMajor(10_000, currency),
+                priority = GoalPriority.MEDIUM,
             )
         }
     }

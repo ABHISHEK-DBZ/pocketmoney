@@ -1,19 +1,42 @@
 package com.pocketpilot.data.db
 
+import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 
 expect suspend fun createPlatformSqlDriver(): SqlDriver
 
 /**
- * Creates or opens the PocketPilotDatabase and ensures foreign keys and schema are initialized.
+ * Creates or migrates the PocketPilotDatabase to the latest schema version.
  */
 object DatabaseFactory {
     suspend fun createDatabase(driver: SqlDriver): PocketPilotDatabase {
-        try {
+        val currentVersion = readUserVersion(driver)
+        val targetVersion = PocketPilotDatabase.Schema.version
+        if (currentVersion == 0L) {
             PocketPilotDatabase.Schema.create(driver).await()
-        } catch (_: Throwable) {
-            // Schema already exists on persistent drivers
+            writeUserVersion(driver, targetVersion)
+        } else if (currentVersion < targetVersion) {
+            PocketPilotDatabase.Schema.migrate(driver, currentVersion, targetVersion).await()
+            writeUserVersion(driver, targetVersion)
         }
         return PocketPilotDatabase(driver)
+    }
+
+    private suspend fun readUserVersion(driver: SqlDriver): Long = runCatching {
+        driver.executeQuery(
+            identifier = null,
+            sql = "PRAGMA user_version;",
+            mapper = { cursor ->
+                val v = if (cursor.next().value) cursor.getLong(0) ?: 0L else 0L
+                QueryResult.Value(v)
+            },
+            parameters = 0,
+        ).await()
+    }.getOrDefault(0L)
+
+    private suspend fun writeUserVersion(driver: SqlDriver, version: Long) {
+        runCatching {
+            driver.execute(null, "PRAGMA user_version = $version;", 0).await()
+        }
     }
 }
