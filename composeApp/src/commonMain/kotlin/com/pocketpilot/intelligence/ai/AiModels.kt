@@ -61,6 +61,8 @@ data class AiMessage(
 data class AiConsentSettings(
     val cloudAiEnabled: Boolean = false,
     val redactSensitiveAmounts: Boolean = true,
+    val policyVersion: String = "1.0",
+    val syncConsentEnabled: Boolean = false,
     val providerName: String = "Backend Proxy (Unconfigured)",
     val modelName: String = "Local Deterministic",
     val updatedAtEpochMs: Long = 0L,

@@ -22,6 +22,17 @@ import com.pocketpilot.domain.goals.GoalPriority
 import com.pocketpilot.domain.goals.GoalStatus
 import com.pocketpilot.domain.goals.GoalTemplate
 import com.pocketpilot.domain.goals.SavingsGoal
+import com.pocketpilot.domain.security.BackupRestorePreview
+import com.pocketpilot.domain.security.EncryptedBackupEngine
+import com.pocketpilot.domain.security.PinHasher
+import com.pocketpilot.domain.sync.ConflictResolution
+import com.pocketpilot.domain.sync.SyncBatchResult
+import com.pocketpilot.domain.sync.SyncConflictItem
+import com.pocketpilot.domain.sync.SyncCoordinator
+import com.pocketpilot.domain.sync.SyncEntityType
+import com.pocketpilot.domain.sync.SyncOpStatus
+import com.pocketpilot.domain.sync.SyncOpType
+import com.pocketpilot.domain.sync.SyncOperationItem
 import com.pocketpilot.intelligence.ai.AiCalculationStep
 import com.pocketpilot.intelligence.ai.AiConsentSettings
 import com.pocketpilot.intelligence.ai.AiExecutionSource
@@ -117,9 +128,32 @@ interface FinanceRepository {
 
     fun observeAIConsent(): Flow<AiConsentSettings>
     suspend fun updateAIConsent(cloudAiEnabled: Boolean, redactSensitiveAmounts: Boolean)
+    suspend fun updateExtendedConsent(
+        cloudAiEnabled: Boolean,
+        redactSensitiveAmounts: Boolean,
+        syncConsentEnabled: Boolean,
+        policyVersion: String = "1.0",
+    )
     fun observeAIConversations(): Flow<List<AiMessage>>
     suspend fun saveAIMessage(message: AiMessage)
     suspend fun clearAIConversations()
+
+    fun observeSecuritySettings(): Flow<SecuritySettingsState>
+    suspend fun setAppLockPin(pin: String, timeoutMinutes: Int = 5)
+    suspend fun disableAppLock()
+    suspend fun setBiometricEnabled(enabled: Boolean)
+    suspend fun setInactivityTimeoutMinutes(minutes: Int)
+
+    fun observeSyncOperations(): Flow<List<SyncOperationItem>>
+    fun observeSyncConflicts(): Flow<List<SyncConflictItem>>
+    suspend fun runSyncNow(): SyncBatchResult
+    suspend fun resolveSyncConflict(conflictId: String, resolution: ConflictResolution)
+
+    suspend fun createEncryptedBackup(passphrase: String): String
+    fun previewEncryptedBackup(envelopeJson: String, passphrase: String): BackupRestorePreview
+    suspend fun restoreEncryptedBackup(preview: BackupRestorePreview)
+    suspend fun exportAllDataJson(): String
+    suspend fun deleteAllUserData()
 
     fun observeBills(includeArchived: Boolean = false): Flow<List<BillItem>>
     fun observeBillPayments(): Flow<List<BillPaymentRecord>>
@@ -261,8 +295,19 @@ interface FinanceRepository {
     fun exportTransactionsCsv(transactions: List<TransactionItem>): String
 }
 
+data class SecuritySettingsState(
+    val appLockEnabled: Boolean = false,
+    val pinSalt: String = "",
+    val pinHash: String = "",
+    val biometricEnabled: Boolean = false,
+    val inactivityTimeoutMinutes: Int = 5,
+    val lastSyncEpochMs: Long? = null,
+    val updatedAtEpochMs: Long = 0L,
+)
+
 class SqlDelightFinanceRepository(
     private val db: PocketPilotDatabase,
+    private val syncCoordinator: SyncCoordinator = SyncCoordinator(db),
 ) : FinanceRepository {
 
     private var idCounter: Long = 0L
@@ -708,16 +753,35 @@ class SqlDelightFinanceRepository(
                     AiConsentSettings(
                         cloudAiEnabled = row.cloud_ai_enabled != 0L,
                         redactSensitiveAmounts = row.redact_sensitive_amounts != 0L,
+                        policyVersion = row.policy_version,
+                        syncConsentEnabled = row.sync_consent_enabled != 0L,
                         updatedAtEpochMs = row.updated_at_epoch_ms,
                     )
                 }
             }
 
     override suspend fun updateAIConsent(cloudAiEnabled: Boolean, redactSensitiveAmounts: Boolean) {
+        val current = db.pocketPilotQueries.selectAIConsent().executeAsOneOrNull()
+        updateExtendedConsent(
+            cloudAiEnabled = cloudAiEnabled,
+            redactSensitiveAmounts = redactSensitiveAmounts,
+            syncConsentEnabled = current?.sync_consent_enabled != 0L && current != null,
+            policyVersion = current?.policy_version ?: "1.0",
+        )
+    }
+
+    override suspend fun updateExtendedConsent(
+        cloudAiEnabled: Boolean,
+        redactSensitiveAmounts: Boolean,
+        syncConsentEnabled: Boolean,
+        policyVersion: String,
+    ) {
         val now = Clock.System.now().toEpochMilliseconds()
-        db.pocketPilotQueries.upsertAIConsent(
+        db.pocketPilotQueries.upsertExtendedAIConsent(
             cloud_ai_enabled = if (cloudAiEnabled) 1L else 0L,
             redact_sensitive_amounts = if (redactSensitiveAmounts) 1L else 0L,
+            policy_version = policyVersion,
+            sync_consent_enabled = if (syncConsentEnabled) 1L else 0L,
             updated_at_epoch_ms = now,
         )
     }
@@ -1157,6 +1221,196 @@ class SqlDelightFinanceRepository(
         db.pocketPilotQueries.deleteSubscriptionById(subscriptionId)
     }
 
+    override fun observeSecuritySettings(): Flow<SecuritySettingsState> =
+        db.pocketPilotQueries.selectSecuritySettings()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                val row = rows.firstOrNull()
+                if (row == null) {
+                    SecuritySettingsState()
+                } else {
+                    SecuritySettingsState(
+                        appLockEnabled = row.app_lock_enabled != 0L,
+                        pinSalt = row.pin_salt,
+                        pinHash = row.pin_hash,
+                        biometricEnabled = row.biometric_enabled != 0L,
+                        inactivityTimeoutMinutes = row.inactivity_timeout_minutes.toInt(),
+                        lastSyncEpochMs = row.last_sync_epoch_ms,
+                        updatedAtEpochMs = row.updated_at_epoch_ms,
+                    )
+                }
+            }
+
+    override suspend fun setAppLockPin(pin: String, timeoutMinutes: Int) {
+        val salt = PinHasher.generateSaltHex()
+        val hash = PinHasher.hashPin(pin, salt)
+        val existing = db.pocketPilotQueries.selectSecuritySettings().executeAsOneOrNull()
+        val now = Clock.System.now().toEpochMilliseconds()
+        db.pocketPilotQueries.upsertSecuritySettings(
+            app_lock_enabled = 1L,
+            pin_salt = salt,
+            pin_hash = hash,
+            biometric_enabled = existing?.biometric_enabled ?: 0L,
+            inactivity_timeout_minutes = timeoutMinutes.coerceIn(1, 60).toLong(),
+            last_sync_epoch_ms = existing?.last_sync_epoch_ms,
+            updated_at_epoch_ms = now,
+        )
+    }
+
+    override suspend fun disableAppLock() {
+        val existing = db.pocketPilotQueries.selectSecuritySettings().executeAsOneOrNull()
+        val now = Clock.System.now().toEpochMilliseconds()
+        db.pocketPilotQueries.upsertSecuritySettings(
+            app_lock_enabled = 0L,
+            pin_salt = "",
+            pin_hash = "",
+            biometric_enabled = 0L,
+            inactivity_timeout_minutes = existing?.inactivity_timeout_minutes ?: 5L,
+            last_sync_epoch_ms = existing?.last_sync_epoch_ms,
+            updated_at_epoch_ms = now,
+        )
+    }
+
+    override suspend fun setBiometricEnabled(enabled: Boolean) {
+        val existing = db.pocketPilotQueries.selectSecuritySettings().executeAsOneOrNull()
+        val now = Clock.System.now().toEpochMilliseconds()
+        db.pocketPilotQueries.upsertSecuritySettings(
+            app_lock_enabled = existing?.app_lock_enabled ?: 0L,
+            pin_salt = existing?.pin_salt ?: "",
+            pin_hash = existing?.pin_hash ?: "",
+            biometric_enabled = if (enabled) 1L else 0L,
+            inactivity_timeout_minutes = existing?.inactivity_timeout_minutes ?: 5L,
+            last_sync_epoch_ms = existing?.last_sync_epoch_ms,
+            updated_at_epoch_ms = now,
+        )
+    }
+
+    override suspend fun setInactivityTimeoutMinutes(minutes: Int) {
+        val existing = db.pocketPilotQueries.selectSecuritySettings().executeAsOneOrNull()
+        val now = Clock.System.now().toEpochMilliseconds()
+        db.pocketPilotQueries.upsertSecuritySettings(
+            app_lock_enabled = existing?.app_lock_enabled ?: 0L,
+            pin_salt = existing?.pin_salt ?: "",
+            pin_hash = existing?.pin_hash ?: "",
+            biometric_enabled = existing?.biometric_enabled ?: 0L,
+            inactivity_timeout_minutes = minutes.coerceIn(1, 60).toLong(),
+            last_sync_epoch_ms = existing?.last_sync_epoch_ms,
+            updated_at_epoch_ms = now,
+        )
+    }
+
+    override fun observeSyncOperations(): Flow<List<SyncOperationItem>> =
+        db.pocketPilotQueries.selectAllSyncOperations()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                rows.map { row ->
+                    SyncOperationItem(
+                        id = row.id,
+                        entityType = SyncEntityType.fromString(row.entity_type),
+                        entityId = row.entity_id,
+                        operationType = SyncOpType.fromString(row.operation_type),
+                        entityVersion = row.entity_version,
+                        payloadJson = row.payload_json,
+                        idempotencyKey = row.idempotency_key,
+                        status = SyncOpStatus.fromString(row.status),
+                        retryCount = row.retry_count.toInt(),
+                        nextRetryAtEpochMs = row.next_retry_at_epoch_ms,
+                        lastErrorCategory = row.last_error_category,
+                        createdAtEpochMs = row.created_at_epoch_ms,
+                        updatedAtEpochMs = row.updated_at_epoch_ms,
+                    )
+                }
+            }
+
+    override fun observeSyncConflicts(): Flow<List<SyncConflictItem>> =
+        db.pocketPilotQueries.selectAllSyncConflicts()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                rows.map { row ->
+                    SyncConflictItem(
+                        id = row.id,
+                        operationId = row.operation_id,
+                        entityType = SyncEntityType.fromString(row.entity_type),
+                        entityId = row.entity_id,
+                        localVersion = row.local_version,
+                        remoteVersion = row.remote_version,
+                        localSummary = row.local_summary,
+                        remoteSummary = row.remote_summary,
+                        resolution = ConflictResolution.fromString(row.resolution_status),
+                        resolvedAtEpochMs = row.resolved_at_epoch_ms,
+                        createdAtEpochMs = row.created_at_epoch_ms,
+                    )
+                }
+            }
+
+    override suspend fun runSyncNow(): SyncBatchResult {
+        val consent = db.pocketPilotQueries.selectAIConsent().executeAsOneOrNull()
+        val syncAllowed = consent?.sync_consent_enabled != 0L && consent != null
+        val result = syncCoordinator.processPending(syncConsentEnabled = syncAllowed)
+        if (result.syncedCount > 0) {
+            val sec = db.pocketPilotQueries.selectSecuritySettings().executeAsOneOrNull()
+            val now = Clock.System.now().toEpochMilliseconds()
+            db.pocketPilotQueries.upsertSecuritySettings(
+                app_lock_enabled = sec?.app_lock_enabled ?: 0L,
+                pin_salt = sec?.pin_salt ?: "",
+                pin_hash = sec?.pin_hash ?: "",
+                biometric_enabled = sec?.biometric_enabled ?: 0L,
+                inactivity_timeout_minutes = sec?.inactivity_timeout_minutes ?: 5L,
+                last_sync_epoch_ms = now,
+                updated_at_epoch_ms = now,
+            )
+        }
+        return result
+    }
+
+    override suspend fun resolveSyncConflict(conflictId: String, resolution: ConflictResolution) {
+        syncCoordinator.resolveConflict(conflictId, resolution)
+    }
+
+    override suspend fun createEncryptedBackup(passphrase: String): String =
+        EncryptedBackupEngine.createEncryptedBackup(db, passphrase)
+
+    override fun previewEncryptedBackup(envelopeJson: String, passphrase: String): BackupRestorePreview =
+        EncryptedBackupEngine.previewEncryptedBackup(envelopeJson, passphrase)
+
+    override suspend fun restoreEncryptedBackup(preview: BackupRestorePreview) {
+        EncryptedBackupEngine.restoreFromPreview(db, preview)
+    }
+
+    override suspend fun exportAllDataJson(): String {
+        val accounts = db.pocketPilotQueries.selectAllAccounts().executeAsList().size
+        val transactions = db.pocketPilotQueries.selectAllTransactions().executeAsList().size
+        val budgets = db.pocketPilotQueries.selectAllBudgets().executeAsList().size
+        val goals = db.pocketPilotQueries.selectAllGoals().executeAsList().size
+        val bills = db.pocketPilotQueries.selectAllBills().executeAsList().size
+        val subs = db.pocketPilotQueries.selectAllSubscriptions().executeAsList().size
+        return """{"schemaVersion":${PocketPilotDatabase.Schema.version},"accounts":$accounts,"transactions":$transactions,"budgets":$budgets,"goals":$goals,"bills":$bills,"subscriptions":$subs}"""
+    }
+
+    override suspend fun deleteAllUserData() {
+        db.transaction {
+            db.pocketPilotQueries.deleteAllBillPayments()
+            db.pocketPilotQueries.deleteAllBills()
+            db.pocketPilotQueries.deleteAllSubscriptions()
+            db.pocketPilotQueries.deleteAllGoalContributions()
+            db.pocketPilotQueries.deleteAllGoals()
+            db.pocketPilotQueries.deleteAllBudgets()
+            db.pocketPilotQueries.deleteAllTransfers()
+            db.pocketPilotQueries.deleteAllTransactions()
+            db.pocketPilotQueries.deleteAllAccounts()
+            db.pocketPilotQueries.deleteAllCustomCategories()
+            db.pocketPilotQueries.clearAIConversations()
+            db.pocketPilotQueries.deleteAllAIConsent()
+            db.pocketPilotQueries.deleteSecuritySettings()
+            db.pocketPilotQueries.deleteAllSyncConflicts()
+            db.pocketPilotQueries.deleteAllSyncOperations()
+            db.pocketPilotQueries.deleteAllSyncTombstones()
+        }
+    }
+
     override suspend fun seedStarterDataIfEmpty() {
         val existingCategories = db.pocketPilotQueries.selectAllCategories().executeAsList()
         if (existingCategories.isEmpty()) {
@@ -1385,6 +1639,13 @@ class SqlDelightFinanceRepository(
             created_at_epoch_ms = now,
             updated_at_epoch_ms = now,
         )
+        syncCoordinator.enqueue(
+            entityType = SyncEntityType.ACCOUNT,
+            entityId = id,
+            operationType = SyncOpType.UPSERT,
+            payloadJson = """{"id":"$id","type":"${type.name}","currency":"${openingBalance.currency.code}"}""",
+            nowEpochMs = now,
+        )
         return FinancialAccount(
             id = id,
             name = cleanName,
@@ -1490,6 +1751,14 @@ class SqlDelightFinanceRepository(
             fromName = fromRow.name
             toName = toRow.name
         }
+
+        syncCoordinator.enqueue(
+            entityType = SyncEntityType.TRANSFER,
+            entityId = id,
+            operationType = SyncOpType.UPSERT,
+            payloadJson = """{"id":"$id","amountMinor":${amount.minorUnits},"currency":"${amount.currency.code}"}""",
+            nowEpochMs = now,
+        )
 
         return TransferRecord(
             id = id,
@@ -1597,6 +1866,14 @@ class SqlDelightFinanceRepository(
             categoryColor = catRow.color_hex
         }
 
+        syncCoordinator.enqueue(
+            entityType = SyncEntityType.TRANSACTION,
+            entityId = id,
+            operationType = SyncOpType.UPSERT,
+            payloadJson = """{"id":"$id","kind":"${kind.name}","amountMinor":${amount.minorUnits},"currency":"${amount.currency.code}"}""",
+            nowEpochMs = now,
+        )
+
         return TransactionItem(
             id = id,
             accountId = accountId,
@@ -1701,6 +1978,13 @@ class SqlDelightFinanceRepository(
             }
             db.pocketPilotQueries.deleteTransactionById(transactionId)
         }
+        syncCoordinator.enqueue(
+            entityType = SyncEntityType.TRANSACTION,
+            entityId = transactionId,
+            operationType = SyncOpType.DELETE,
+            payloadJson = """{"id":"$transactionId","deleted":true}""",
+            nowEpochMs = now,
+        )
     }
 
     override suspend fun findPotentialDuplicates(

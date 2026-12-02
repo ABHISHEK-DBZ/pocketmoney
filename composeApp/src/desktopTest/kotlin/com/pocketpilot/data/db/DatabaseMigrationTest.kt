@@ -109,6 +109,38 @@ class DatabaseMigrationTest {
 
         driver.execute(
             null,
+            """
+            CREATE TABLE AIConsent (
+                id TEXT NOT NULL PRIMARY KEY,
+                cloud_ai_enabled INTEGER NOT NULL DEFAULT 0,
+                redact_sensitive_amounts INTEGER NOT NULL DEFAULT 1,
+                updated_at_epoch_ms INTEGER NOT NULL
+            );
+            """.trimIndent(),
+            0,
+        ).await()
+
+        driver.execute(
+            null,
+            """
+            CREATE TABLE SyncOperation (
+                id TEXT NOT NULL PRIMARY KEY,
+                entity_type TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                operation_type TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL UNIQUE,
+                status TEXT NOT NULL,
+                retry_count INTEGER NOT NULL DEFAULT 0,
+                created_at_epoch_ms INTEGER NOT NULL,
+                updated_at_epoch_ms INTEGER NOT NULL
+            );
+            """.trimIndent(),
+            0,
+        ).await()
+
+        driver.execute(
+            null,
             "INSERT INTO FinancialAccount VALUES ('acc-1', 'Primary', 'SAVINGS', 'INR', 500000, 500000, NULL, 0, 1000, 1000);",
             0,
         ).await()

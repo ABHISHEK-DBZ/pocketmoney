@@ -76,7 +76,10 @@ import com.pocketpilot.domain.goals.SavingsGoalEngine
 import com.pocketpilot.domain.model.AccountSummary
 import com.pocketpilot.domain.model.TransactionFilter
 import com.pocketpilot.domain.model.TransactionSort
+import com.pocketpilot.domain.security.PinHasher
 import com.pocketpilot.domain.simulator.SimulatorBaseline
+import com.pocketpilot.domain.sync.SyncConflictItem
+import com.pocketpilot.domain.sync.SyncOperationItem
 import com.pocketpilot.domain.wellness.WellnessEngine
 import com.pocketpilot.domain.wellness.WellnessReport
 import com.pocketpilot.feature.accounts.AccountsScreen
@@ -90,6 +93,7 @@ import com.pocketpilot.feature.dashboard.DashboardUiState
 import com.pocketpilot.feature.dashboard.DashboardViewModel
 import com.pocketpilot.feature.goals.SavingsGoalsScreen
 import com.pocketpilot.feature.navigation.PocketPilotDestination
+import com.pocketpilot.feature.security.SecurityPrivacyScreen
 import com.pocketpilot.feature.simulator.SimulatorScreen
 import com.pocketpilot.feature.transactions.TransactionsScreen
 import com.pocketpilot.feature.voice.VoiceEntryScreen
@@ -221,6 +225,17 @@ fun PocketPilotApp() {
 
                 val aiConsent by remember(repo) { repo.observeAIConsent() }.collectAsState(initial = AiConsentSettings())
                 val aiMessages by remember(repo) { repo.observeAIConversations() }.collectAsState(initial = emptyList())
+                val securitySettings by remember(repo) { repo.observeSecuritySettings() }.collectAsState(
+                    initial = com.pocketpilot.data.repository.SecuritySettingsState(),
+                )
+                val syncOperations by remember(repo) { repo.observeSyncOperations() }.collectAsState(initial = emptyList())
+                val syncConflicts by remember(repo) { repo.observeSyncConflicts() }.collectAsState(initial = emptyList())
+
+                var isAppLocked by remember(securitySettings.appLockEnabled) {
+                    mutableStateOf(securitySettings.appLockEnabled)
+                }
+                var pinInput by remember { mutableStateOf("") }
+                var pinError by remember { mutableStateOf<String?>(null) }
                 val readOnlyTools = remember(
                     accountSummary,
                     accounts,
@@ -257,6 +272,41 @@ fun PocketPilotApp() {
                         .fillMaxSize()
                         .background(colors.midnightBackground),
                 ) {
+                    if (isAppLocked && securitySettings.appLockEnabled) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            com.pocketpilot.core.ui.components.PocketCard(modifier = Modifier.width(360.dp)) {
+                                Text("PocketPilot AI Locked", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text("Enter your PIN to unlock financial data.", style = MaterialTheme.typography.bodyMedium, color = colors.textMuted)
+                                Spacer(modifier = Modifier.height(12.dp))
+                                com.pocketpilot.core.ui.components.PocketTextField(
+                                    value = pinInput,
+                                    onValueChange = { pinInput = it; pinError = null },
+                                    label = "PIN",
+                                    isError = pinError != null,
+                                    supportingText = pinError,
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                com.pocketpilot.core.ui.components.PocketPrimaryButton(
+                                    text = "Unlock",
+                                    onClick = {
+                                        if (PinHasher.verifyPin(pinInput, securitySettings.pinSalt, securitySettings.pinHash)) {
+                                            isAppLocked = false
+                                            pinInput = ""
+                                            pinError = null
+                                        } else {
+                                            pinError = "Incorrect PIN"
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                        return@BoxWithConstraints
+                    }
                     val isWideScreen = maxWidth >= 840.dp
 
                     val contentSlot: @Composable () -> Unit = {
@@ -294,6 +344,10 @@ fun PocketPilotApp() {
                             bills = bills,
                             billPayments = billPayments,
                             subscriptions = subscriptions,
+                            securitySettings = securitySettings,
+                            syncOperations = syncOperations,
+                            syncConflicts = syncConflicts,
+                            onLockNow = { isAppLocked = true },
                             onNavigate = { selectedDestination = it },
                             onNavigateHome = { selectedDestination = PocketPilotDestination.HOME },
                         )
@@ -557,6 +611,10 @@ private fun DestinationContent(
     bills: List<com.pocketpilot.domain.bills.BillItem>,
     billPayments: List<com.pocketpilot.domain.bills.BillPaymentRecord>,
     subscriptions: List<com.pocketpilot.domain.bills.SubscriptionItem>,
+    securitySettings: com.pocketpilot.data.repository.SecuritySettingsState,
+    syncOperations: List<SyncOperationItem>,
+    syncConflicts: List<SyncConflictItem>,
+    onLockNow: () -> Unit,
     onNavigate: (PocketPilotDestination) -> Unit,
     onNavigateHome: () -> Unit,
 ) {
@@ -663,6 +721,15 @@ private fun DestinationContent(
             accounts = accounts,
             repository = repository,
             isSensitiveHidden = dashboardState.isSensitiveHidden,
+        )
+
+        PocketPilotDestination.SECURITY -> SecurityPrivacyScreen(
+            security = securitySettings,
+            consent = aiConsent,
+            syncOperations = syncOperations,
+            syncConflicts = syncConflicts,
+            repository = repository,
+            onLockNow = onLockNow,
         )
 
         else -> Box(

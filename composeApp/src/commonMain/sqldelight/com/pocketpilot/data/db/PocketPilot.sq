@@ -190,7 +190,20 @@ CREATE TABLE IF NOT EXISTS AIConsent (
     id TEXT NOT NULL PRIMARY KEY,
     cloud_ai_enabled INTEGER NOT NULL DEFAULT 0,
     redact_sensitive_amounts INTEGER NOT NULL DEFAULT 1,
+    policy_version TEXT NOT NULL DEFAULT '1.0',
+    sync_consent_enabled INTEGER NOT NULL DEFAULT 0,
     updated_at_epoch_ms INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS SecuritySettings (
+    id TEXT NOT NULL PRIMARY KEY,
+    app_lock_enabled INTEGER NOT NULL DEFAULT 0,
+    pin_salt TEXT NOT NULL DEFAULT '',
+    pin_hash TEXT NOT NULL DEFAULT '',
+    biometric_enabled INTEGER NOT NULL DEFAULT 0,
+    inactivity_timeout_minutes INTEGER NOT NULL DEFAULT 5,
+    last_sync_epoch_ms INTEGER,
+    updated_at_epoch_ms INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS BankConnection (
@@ -207,12 +220,36 @@ CREATE TABLE IF NOT EXISTS SyncOperation (
     entity_type TEXT NOT NULL,
     entity_id TEXT NOT NULL,
     operation_type TEXT NOT NULL, -- UPSERT, DELETE
+    entity_version INTEGER NOT NULL DEFAULT 1,
     payload_json TEXT NOT NULL,
     idempotency_key TEXT NOT NULL UNIQUE,
-    status TEXT NOT NULL, -- PENDING, IN_PROGRESS, SYNCED, FAILED
+    status TEXT NOT NULL, -- PENDING, IN_PROGRESS, SYNCED, FAILED, CONFLICT, CANCELLED
     retry_count INTEGER NOT NULL DEFAULT 0,
+    next_retry_at_epoch_ms INTEGER NOT NULL DEFAULT 0,
+    last_error_category TEXT NOT NULL DEFAULT '',
     created_at_epoch_ms INTEGER NOT NULL,
     updated_at_epoch_ms INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS SyncConflict (
+    id TEXT NOT NULL PRIMARY KEY,
+    operation_id TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    local_version INTEGER NOT NULL,
+    remote_version INTEGER NOT NULL,
+    local_summary TEXT NOT NULL,
+    remote_summary TEXT NOT NULL,
+    resolution_status TEXT NOT NULL DEFAULT 'OPEN', -- OPEN, KEEP_LOCAL, ACCEPT_REMOTE
+    resolved_at_epoch_ms INTEGER,
+    created_at_epoch_ms INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS SyncTombstone (
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    deleted_at_epoch_ms INTEGER NOT NULL,
+    PRIMARY KEY (entity_type, entity_id)
 );
 
 -- Indexes for frequent queries
@@ -496,3 +533,95 @@ WHERE id = ?;
 
 deleteSubscriptionById:
 DELETE FROM Subscription WHERE id = ?;
+
+-- Security Settings & Extended Consent Queries
+selectSecuritySettings:
+SELECT * FROM SecuritySettings WHERE id = 'default';
+
+upsertSecuritySettings:
+INSERT OR REPLACE INTO SecuritySettings(
+    id, app_lock_enabled, pin_salt, pin_hash, biometric_enabled,
+    inactivity_timeout_minutes, last_sync_epoch_ms, updated_at_epoch_ms
+) VALUES ('default', ?, ?, ?, ?, ?, ?, ?);
+
+upsertExtendedAIConsent:
+INSERT OR REPLACE INTO AIConsent(
+    id, cloud_ai_enabled, redact_sensitive_amounts, policy_version, sync_consent_enabled, updated_at_epoch_ms
+) VALUES ('default', ?, ?, ?, ?, ?);
+
+-- Sync Outbox, Conflicts & Tombstones
+selectAllSyncOperations:
+SELECT * FROM SyncOperation ORDER BY created_at_epoch_ms ASC;
+
+selectPendingSyncOperations:
+SELECT * FROM SyncOperation
+WHERE status IN ('PENDING', 'FAILED') AND next_retry_at_epoch_ms <= ?
+ORDER BY created_at_epoch_ms ASC;
+
+insertSyncOperation:
+INSERT OR IGNORE INTO SyncOperation(
+    id, entity_type, entity_id, operation_type, entity_version,
+    payload_json, idempotency_key, status, retry_count,
+    next_retry_at_epoch_ms, last_error_category, created_at_epoch_ms, updated_at_epoch_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+updateSyncOperationState:
+UPDATE SyncOperation
+SET status = ?, retry_count = ?, next_retry_at_epoch_ms = ?, last_error_category = ?, updated_at_epoch_ms = ?
+WHERE id = ?;
+
+deleteAllSyncOperations:
+DELETE FROM SyncOperation;
+
+selectAllSyncConflicts:
+SELECT * FROM SyncConflict ORDER BY created_at_epoch_ms DESC;
+
+insertSyncConflict:
+INSERT INTO SyncConflict(
+    id, operation_id, entity_type, entity_id, local_version, remote_version,
+    local_summary, remote_summary, resolution_status, resolved_at_epoch_ms, created_at_epoch_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+resolveSyncConflict:
+UPDATE SyncConflict
+SET resolution_status = ?, resolved_at_epoch_ms = ?
+WHERE id = ?;
+
+deleteAllSyncConflicts:
+DELETE FROM SyncConflict;
+
+insertSyncTombstone:
+INSERT OR REPLACE INTO SyncTombstone(entity_type, entity_id, deleted_at_epoch_ms)
+VALUES (?, ?, ?);
+
+selectSyncTombstone:
+SELECT * FROM SyncTombstone WHERE entity_type = ? AND entity_id = ?;
+
+deleteAllSyncTombstones:
+DELETE FROM SyncTombstone;
+
+-- Account Deletion Wipe Queries
+deleteAllBillPayments:
+DELETE FROM BillPayment;
+deleteAllBills:
+DELETE FROM Bill;
+deleteAllSubscriptions:
+DELETE FROM Subscription;
+deleteAllGoalContributions:
+DELETE FROM GoalContribution;
+deleteAllGoals:
+DELETE FROM SavingsGoal;
+deleteAllBudgets:
+DELETE FROM Budget;
+deleteAllTransfers:
+DELETE FROM Transfer;
+deleteAllTransactions:
+DELETE FROM TransactionRecord;
+deleteAllAccounts:
+DELETE FROM FinancialAccount;
+deleteAllCustomCategories:
+DELETE FROM Category WHERE is_custom = 1;
+deleteAllAIConsent:
+DELETE FROM AIConsent;
+deleteSecuritySettings:
+DELETE FROM SecuritySettings;
