@@ -1,0 +1,37 @@
+name: PocketPilot AI Controlled Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-package:
+    name: Verify Tag & Build Release Artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v4
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run Desktop & Server Regression Tests
+        run: ./gradlew :composeApp:desktopTest :server:test --max-workers=2
+      - name: Build Desktop JAR, Web Wasm & Server Dist
+        run: ./gradlew :composeApp:desktopJar :composeApp:wasmJsBrowserProductionWebpack :server:build --max-workers=2
+      - name: Build Android Release APK (Unsigned unless keystore secrets configured)
+        run: ./gradlew :composeApp:assembleRelease --max-workers=2
+      - name: Upload Candidate Artifacts (Manual Approval Required Before Store Publish)
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketpilot-release-candidates-${{ github.ref_name }}
+          path: |
+            composeApp/build/outputs/apk/release/*.apk
+            composeApp/build/libs/*.jar
+            composeApp/build/kotlin-webpack/wasmJs/productionExecutable/
+            server/build/distributions/*
