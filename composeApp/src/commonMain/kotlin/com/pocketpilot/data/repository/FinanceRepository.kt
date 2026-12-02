@@ -70,6 +70,9 @@ data class UserProfileSettingsState(
     val notificationLeadDays: Int = 3,
     val reducedMotion: Boolean = false,
     val emergencyReserveMonths: Int = 6,
+    val ambientMode: String = "OFF",
+    val firstDayOfWeek: String = "MONDAY",
+    val dateFormat: String = "YYYY-MM-DD",
 )
 
 interface FinanceRepository {
@@ -170,6 +173,7 @@ interface FinanceRepository {
     fun previewEncryptedBackup(envelopeJson: String, passphrase: String): BackupRestorePreview
     suspend fun restoreEncryptedBackup(preview: BackupRestorePreview)
     suspend fun exportAllDataJson(): String
+    suspend fun exportTransactionsCsv(): String
     suspend fun deleteAllUserData()
 
     fun observeBills(includeArchived: Boolean = false): Flow<List<BillItem>>
@@ -1425,6 +1429,24 @@ class SqlDelightFinanceRepository(
         return """{"schemaVersion":${PocketPilotDatabase.Schema.version},"accounts":$accounts,"transactions":$transactions,"budgets":$budgets,"goals":$goals,"bills":$bills,"subscriptions":$subs}"""
     }
 
+    override suspend fun exportTransactionsCsv(): String {
+        val header = "id,date_epoch_ms,kind,account_id,category_id,amount_minor,currency,title,notes"
+        val rows = db.pocketPilotQueries.selectAllTransactions().awaitAsList().map { tx ->
+            listOf(
+                com.pocketpilot.domain.csv.CsvImportEngine.sanitizeCsvCell(tx.id),
+                tx.occurred_at_epoch_ms.toString(),
+                com.pocketpilot.domain.csv.CsvImportEngine.sanitizeCsvCell(tx.kind),
+                com.pocketpilot.domain.csv.CsvImportEngine.sanitizeCsvCell(tx.account_id),
+                com.pocketpilot.domain.csv.CsvImportEngine.sanitizeCsvCell(tx.category_id),
+                tx.amount_minor.toString(),
+                com.pocketpilot.domain.csv.CsvImportEngine.sanitizeCsvCell(tx.currency_code),
+                com.pocketpilot.domain.csv.CsvImportEngine.sanitizeCsvCell(tx.title),
+                com.pocketpilot.domain.csv.CsvImportEngine.sanitizeCsvCell(tx.notes),
+            ).joinToString(",")
+        }
+        return (listOf(header) + rows).joinToString("\n")
+    }
+
     override suspend fun deleteAllUserData() {
         db.transaction {
             db.pocketPilotQueries.deleteAllBillPayments()
@@ -1444,7 +1466,7 @@ class SqlDelightFinanceRepository(
             db.pocketPilotQueries.deleteAllSyncOperations()
             db.pocketPilotQueries.deleteAllSyncTombstones()
             db.pocketPilotQueries.deleteAllNotifications()
-            db.pocketPilotQueries.upsertUserProfileSettings("", CurrencyCode.INR.code, 0L, 0L, 0L, 3L, 0L, 6L, Clock.System.now().toEpochMilliseconds())
+            db.pocketPilotQueries.upsertUserProfileSettings("", CurrencyCode.INR.code, 0L, 0L, 0L, 3L, 0L, 6L, "OFF", "MONDAY", "YYYY-MM-DD", Clock.System.now().toEpochMilliseconds())
         }
     }
 
@@ -1465,6 +1487,9 @@ class SqlDelightFinanceRepository(
                         notificationLeadDays = row.notification_lead_days.toInt().coerceIn(1, 30),
                         reducedMotion = row.reduced_motion != 0L,
                         emergencyReserveMonths = row.emergency_reserve_months.toInt().coerceIn(1, 24),
+                        ambientMode = row.ambient_mode,
+                        firstDayOfWeek = row.first_day_of_week,
+                        dateFormat = row.date_format,
                     )
                 }
             }
@@ -1472,7 +1497,7 @@ class SqlDelightFinanceRepository(
     override suspend fun saveUserSettings(settings: UserProfileSettingsState) {
         val now = Clock.System.now().toEpochMilliseconds()
         db.pocketPilotQueries.upsertUserProfileSettings(
-            profile_name = settings.profileName.trim(),
+            profile_name = settings.profileName.trim().take(80),
             preferred_currency = settings.preferredCurrency.code,
             onboarding_completed = if (settings.onboardingCompleted) 1L else 0L,
             demo_mode_enabled = if (settings.demoModeEnabled) 1L else 0L,
@@ -1480,6 +1505,9 @@ class SqlDelightFinanceRepository(
             notification_lead_days = settings.notificationLeadDays.coerceIn(1, 30).toLong(),
             reduced_motion = if (settings.reducedMotion) 1L else 0L,
             emergency_reserve_months = settings.emergencyReserveMonths.coerceIn(1, 24).toLong(),
+            ambient_mode = settings.ambientMode,
+            first_day_of_week = settings.firstDayOfWeek,
+            date_format = settings.dateFormat,
             updated_at_epoch_ms = now,
         )
     }

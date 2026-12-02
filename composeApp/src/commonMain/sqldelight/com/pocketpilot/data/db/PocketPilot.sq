@@ -649,6 +649,9 @@ CREATE TABLE IF NOT EXISTS UserProfileSettings (
     notification_lead_days INTEGER NOT NULL DEFAULT 3,
     reduced_motion INTEGER NOT NULL DEFAULT 0,
     emergency_reserve_months INTEGER NOT NULL DEFAULT 6,
+    ambient_mode TEXT NOT NULL DEFAULT 'OFF',
+    first_day_of_week TEXT NOT NULL DEFAULT 'MONDAY',
+    date_format TEXT NOT NULL DEFAULT 'YYYY-MM-DD',
     updated_at_epoch_ms INTEGER NOT NULL DEFAULT 0
 );
 
@@ -658,8 +661,9 @@ SELECT * FROM UserProfileSettings WHERE id = 'default';
 upsertUserProfileSettings:
 INSERT OR REPLACE INTO UserProfileSettings(
     id, profile_name, preferred_currency, onboarding_completed, demo_mode_enabled,
-    notifications_enabled, notification_lead_days, reduced_motion, emergency_reserve_months, updated_at_epoch_ms
-) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    notifications_enabled, notification_lead_days, reduced_motion, emergency_reserve_months,
+    ambient_mode, first_day_of_week, date_format, updated_at_epoch_ms
+) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- Persisted Notification Centre (v6)
 CREATE TABLE IF NOT EXISTS AppNotification (

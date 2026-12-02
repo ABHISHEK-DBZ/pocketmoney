@@ -62,6 +62,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pocketpilot.core.money.CurrencyCode
 import com.pocketpilot.core.money.Money
+import com.pocketpilot.core.ui.components.AmbientBackgroundLayer
+import com.pocketpilot.core.ui.components.AmbientMode
 import com.pocketpilot.core.ui.components.NotificationBadge
 import com.pocketpilot.core.ui.components.PocketCard
 import com.pocketpilot.core.ui.components.PocketErrorState
@@ -384,6 +386,11 @@ fun PocketPilotApp() {
                         .fillMaxSize()
                         .background(colors.midnightBackground),
                 ) {
+                    val ambient = AmbientMode.entries.firstOrNull { it.name == userSettings.ambientMode } ?: AmbientMode.OFF
+                    AmbientBackgroundLayer(
+                        mode = ambient,
+                        isVisible = !isAppLocked && (selectedDestination == PocketPilotDestination.HOME || selectedDestination == PocketPilotDestination.SETTINGS),
+                    )
                     if (isAppLocked && securitySettings.appLockEnabled) {
                         Box(
                             modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -934,8 +941,12 @@ private fun DestinationContent(
             onSaveSettings = { updated -> repository.saveUserSettings(updated) },
             onEnableDemoWorkspace = { repository.seedDemoWorkspace() },
             onResetDemoWorkspace = { repository.resetDemoWorkspace() },
+            onExportTransactionsCsv = { repository.exportTransactionsCsv() },
+            onDeleteLocalData = { repository.deleteAllUserData() },
             onOpenSecurity = { onNavigate(PocketPilotDestination.SECURITY) },
             onOpenNotifications = { onNavigate(PocketPilotDestination.NOTIFICATIONS) },
+            onOpenBankConnections = { onNavigate(PocketPilotDestination.BANK_CONNECTIONS) },
+            onOpenAiAssistant = { onNavigate(PocketPilotDestination.AI_ASSISTANT) },
         )
 
         PocketPilotDestination.ACCOUNTS -> AccountsScreen(

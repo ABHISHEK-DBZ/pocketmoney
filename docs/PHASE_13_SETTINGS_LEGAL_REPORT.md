@@ -1,0 +1,7 @@
+# PocketPilot AI — Phase 13 Settings, Privacy & Legal Centre Report
+
+## Summary (`settings/legal-centre`)
+- **12-Section Settings Architecture (`SettingsScreen.kt`):** My Profile, Preferences, Appearance & Accessibility (`PocketToggle`, Dark/Light, Reduce Motion, optional `AmbientMode`), Notifications, Privacy Centre (Data Inventory, formula-safe CSV export, local wipe vs cloud `DELETE /api/v1/account` distinction), Security/AI/Sync/Backup links, Demo Workspace isolation controls, Legal Centre (13 documents), Help & Support, and About & Updates.
+- **Persisted Schema (`5.sqm` v6):** `UserProfileSettings` persists `profile_name`, `preferred_currency`, `onboarding_completed`, `demo_mode_enabled`, `notifications_enabled`, `notification_lead_days`, `reduced_motion`, `emergency_reserve_months`, `ambient_mode`, `first_day_of_week`, and `date_format`.
+- **Ambient Backgrounds (`AmbientBackground.kt`):** Optional `OFF` (default), `CALM_AMBIENT`, `SNOW_GLOBE`, and `STUDY_FOCUS` layers that pause when hidden or when `reducedMotion = true`, never obscuring financial numbers or dialogs.
+- **Legal & Operator Boundaries (`OperatorConfig.kt`, `LegalDocumentRegistry.kt`):** All 13 legal documents + 8-category Privacy Data Inventory implemented; `ReleaseReadinessChecker` explicitly flags unresolved `[OWNER_*_REQUIRED]` placeholders so store release is blocked until owner and legal counsel finalize them.
