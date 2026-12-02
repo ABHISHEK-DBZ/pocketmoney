@@ -55,6 +55,8 @@ fun DashboardScreen(
     onQuickOpenWellness: () -> Unit = {},
     onQuickOpenAi: () -> Unit = {},
     onQuickOpenSimulator: () -> Unit = {},
+    onQuickOpenVoice: () -> Unit = {},
+    onQuickOpenBills: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = PocketPilotThemeTokens.colors
@@ -84,6 +86,8 @@ fun DashboardScreen(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PocketSecondaryButton(text = "Voice", onClick = onQuickOpenVoice)
+                    PocketSecondaryButton(text = "Bills", onClick = onQuickOpenBills)
                     PocketSecondaryButton(text = "Import CSV", onClick = onQuickImportCsv)
                     PocketSecondaryButton(text = "What-If", onClick = onQuickOpenSimulator)
                     PocketPrimaryButton(text = "Ask AI", onClick = onQuickOpenAi)
@@ -410,8 +414,27 @@ fun DashboardScreen(
                     second = if (DashboardWidget.UPCOMING_BILLS in state.visibleWidgets) {
                         {
                             PocketCard(modifier = Modifier.fillMaxWidth()) {
-                                Text("Upcoming Bills", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Upcoming Bills", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                                    MetricBadge(
+                                        text = "${state.monthlyRecurringTotal.format(masked = masked)}/mo" +
+                                            if (state.overdueBillsCount > 0) " • ${state.overdueBillsCount} overdue" else "",
+                                        containerColor = if (state.overdueBillsCount > 0) colors.expenseCoral else colors.infoBlue,
+                                        contentColor = if (state.overdueBillsCount > 0) colors.expenseCoral else colors.infoBlue,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                state.nextSubscriptionLabel?.let {
+                                    Text("Next renewal: $it", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+                                }
+                                state.recentBillPaymentLabel?.let {
+                                    Text(it, style = MaterialTheme.typography.labelSmall, color = colors.incomeGreen)
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
                                 state.upcomingBills.forEachIndexed { index, bill ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),

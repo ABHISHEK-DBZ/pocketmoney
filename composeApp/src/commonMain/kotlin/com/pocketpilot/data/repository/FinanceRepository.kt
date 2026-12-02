@@ -6,6 +6,14 @@ import com.pocketpilot.core.money.CurrencyCode
 import com.pocketpilot.core.money.Money
 import com.pocketpilot.core.money.sumOrZero
 import com.pocketpilot.data.db.PocketPilotDatabase
+import com.pocketpilot.domain.bills.BillFrequency
+import com.pocketpilot.domain.bills.BillItem
+import com.pocketpilot.domain.bills.BillPaymentRecord
+import com.pocketpilot.domain.bills.BillType
+import com.pocketpilot.domain.bills.BillsSubscriptionsEngine
+import com.pocketpilot.domain.bills.SubscriptionCycle
+import com.pocketpilot.domain.bills.SubscriptionItem
+import com.pocketpilot.domain.bills.SubscriptionStatus
 import com.pocketpilot.domain.budget.BudgetDefinition
 import com.pocketpilot.domain.budget.BudgetPeriod
 import com.pocketpilot.domain.goals.ContributionFrequency
@@ -112,6 +120,75 @@ interface FinanceRepository {
     fun observeAIConversations(): Flow<List<AiMessage>>
     suspend fun saveAIMessage(message: AiMessage)
     suspend fun clearAIConversations()
+
+    fun observeBills(includeArchived: Boolean = false): Flow<List<BillItem>>
+    fun observeBillPayments(): Flow<List<BillPaymentRecord>>
+    suspend fun createBill(
+        title: String,
+        billType: BillType,
+        amount: Money,
+        dueAtEpochMs: Long,
+        frequency: BillFrequency,
+        accountId: String?,
+        providerReference: String = "",
+        reminderEnabled: Boolean = true,
+        reminderLeadDays: Int = 3,
+    ): BillItem
+
+    suspend fun updateBill(
+        billId: String,
+        title: String,
+        billType: BillType,
+        amount: Money,
+        dueAtEpochMs: Long,
+        frequency: BillFrequency,
+        accountId: String?,
+        providerReference: String,
+        reminderEnabled: Boolean,
+        reminderLeadDays: Int,
+        isArchived: Boolean,
+        isPaid: Boolean,
+    )
+
+    suspend fun setBillArchived(billId: String, archived: Boolean)
+    suspend fun deleteBill(billId: String)
+
+    suspend fun recordBillPayment(
+        billId: String,
+        payingAccountId: String,
+        amount: Money,
+        paidAtEpochMs: Long = Clock.System.now().toEpochMilliseconds(),
+        note: String = "",
+    ): BillPaymentRecord
+
+    fun observeSubscriptions(): Flow<List<SubscriptionItem>>
+    suspend fun createSubscription(
+        name: String,
+        provider: String,
+        categoryId: String?,
+        amount: Money,
+        cycle: SubscriptionCycle,
+        nextBillingEpochMs: Long,
+        trialEndEpochMs: Long? = null,
+        reminderEnabled: Boolean = true,
+        reminderLeadDays: Int = 3,
+    ): SubscriptionItem
+
+    suspend fun updateSubscription(
+        subscriptionId: String,
+        name: String,
+        provider: String,
+        categoryId: String?,
+        amount: Money,
+        cycle: SubscriptionCycle,
+        nextBillingEpochMs: Long,
+        trialEndEpochMs: Long?,
+        status: SubscriptionStatus,
+        reminderEnabled: Boolean,
+        reminderLeadDays: Int,
+    )
+
+    suspend fun deleteSubscription(subscriptionId: String)
 
     suspend fun seedStarterDataIfEmpty()
 
@@ -694,6 +771,392 @@ class SqlDelightFinanceRepository(
         db.pocketPilotQueries.clearAIConversations()
     }
 
+    override fun observeBills(includeArchived: Boolean): Flow<List<BillItem>> =
+        db.pocketPilotQueries.selectAllBills()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                rows.map { row ->
+                    val currency = CurrencyCode.fromCode(row.currency_code)
+                    BillItem(
+                        id = row.id,
+                        title = row.title,
+                        billType = BillType.fromString(row.bill_type),
+                        amount = Money(row.amount_minor, currency),
+                        dueAtEpochMs = row.due_at_epoch_ms,
+                        frequency = BillFrequency.fromString(row.frequency),
+                        accountId = row.account_id,
+                        accountName = row.account_name,
+                        providerReference = row.provider_reference,
+                        isPaid = row.is_paid != 0L,
+                        isArchived = row.is_archived != 0L,
+                        reminderEnabled = row.reminder_enabled != 0L,
+                        reminderLeadDays = row.reminder_lead_days.toInt(),
+                        createdAtEpochMs = row.created_at_epoch_ms,
+                    )
+                }.filter { includeArchived || !it.isArchived }
+            }
+
+    override fun observeBillPayments(): Flow<List<BillPaymentRecord>> =
+        db.pocketPilotQueries.selectAllBillPayments()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                rows.map { row ->
+                    BillPaymentRecord(
+                        id = row.id,
+                        billId = row.bill_id,
+                        billTitle = row.bill_title,
+                        accountId = row.account_id,
+                        accountName = row.account_name,
+                        transactionId = row.transaction_id,
+                        transferId = row.transfer_id,
+                        amount = Money(row.amount_minor, CurrencyCode.fromCode(row.currency_code)),
+                        paidAtEpochMs = row.paid_at_epoch_ms,
+                        note = row.note,
+                    )
+                }
+            }
+
+    override suspend fun createBill(
+        title: String,
+        billType: BillType,
+        amount: Money,
+        dueAtEpochMs: Long,
+        frequency: BillFrequency,
+        accountId: String?,
+        providerReference: String,
+        reminderEnabled: Boolean,
+        reminderLeadDays: Int,
+    ): BillItem {
+        val cleanTitle = title.trim()
+        require(cleanTitle.isNotEmpty()) { "Bill title cannot be empty" }
+        require(amount.isPositive) { "Bill amount must be positive" }
+
+        val now = Clock.System.now().toEpochMilliseconds()
+        val id = nextId("bill")
+        db.pocketPilotQueries.insertBill(
+            id = id,
+            title = cleanTitle,
+            bill_type = billType.name,
+            amount_minor = amount.minorUnits,
+            currency_code = amount.currency.code,
+            due_at_epoch_ms = dueAtEpochMs,
+            frequency = frequency.name,
+            account_id = accountId,
+            provider_reference = providerReference.trim(),
+            recurring_rule_id = null,
+            is_paid = 0L,
+            is_archived = 0L,
+            reminder_enabled = if (reminderEnabled) 1L else 0L,
+            reminder_lead_days = reminderLeadDays.toLong(),
+            created_at_epoch_ms = now,
+        )
+        val accName = accountId?.let { db.pocketPilotQueries.selectAccountById(it).executeAsOneOrNull()?.name }
+        return BillItem(
+            id = id,
+            title = cleanTitle,
+            billType = billType,
+            amount = amount,
+            dueAtEpochMs = dueAtEpochMs,
+            frequency = frequency,
+            accountId = accountId,
+            accountName = accName,
+            providerReference = providerReference.trim(),
+            isPaid = false,
+            isArchived = false,
+            reminderEnabled = reminderEnabled,
+            reminderLeadDays = reminderLeadDays,
+            createdAtEpochMs = now,
+        )
+    }
+
+    override suspend fun updateBill(
+        billId: String,
+        title: String,
+        billType: BillType,
+        amount: Money,
+        dueAtEpochMs: Long,
+        frequency: BillFrequency,
+        accountId: String?,
+        providerReference: String,
+        reminderEnabled: Boolean,
+        reminderLeadDays: Int,
+        isArchived: Boolean,
+        isPaid: Boolean,
+    ) {
+        val cleanTitle = title.trim()
+        require(cleanTitle.isNotEmpty()) { "Bill title cannot be empty" }
+        require(amount.isPositive) { "Bill amount must be positive" }
+        db.pocketPilotQueries.updateBill(
+            title = cleanTitle,
+            bill_type = billType.name,
+            amount_minor = amount.minorUnits,
+            currency_code = amount.currency.code,
+            due_at_epoch_ms = dueAtEpochMs,
+            frequency = frequency.name,
+            account_id = accountId,
+            provider_reference = providerReference.trim(),
+            reminder_enabled = if (reminderEnabled) 1L else 0L,
+            reminder_lead_days = reminderLeadDays.toLong(),
+            is_archived = if (isArchived) 1L else 0L,
+            is_paid = if (isPaid) 1L else 0L,
+            id = billId,
+        )
+    }
+
+    override suspend fun setBillArchived(billId: String, archived: Boolean) {
+        val row = db.pocketPilotQueries.selectBillById(billId).executeAsOneOrNull() ?: return
+        db.pocketPilotQueries.updateBill(
+            title = row.title,
+            bill_type = row.bill_type,
+            amount_minor = row.amount_minor,
+            currency_code = row.currency_code,
+            due_at_epoch_ms = row.due_at_epoch_ms,
+            frequency = row.frequency,
+            account_id = row.account_id,
+            provider_reference = row.provider_reference,
+            reminder_enabled = row.reminder_enabled,
+            reminder_lead_days = row.reminder_lead_days,
+            is_archived = if (archived) 1L else 0L,
+            is_paid = row.is_paid,
+            id = billId,
+        )
+    }
+
+    override suspend fun deleteBill(billId: String) {
+        db.pocketPilotQueries.deleteBillById(billId)
+    }
+
+    override suspend fun recordBillPayment(
+        billId: String,
+        payingAccountId: String,
+        amount: Money,
+        paidAtEpochMs: Long,
+        note: String,
+    ): BillPaymentRecord {
+        require(amount.isPositive) { "Payment amount must be positive" }
+        val billRow = db.pocketPilotQueries.selectBillById(billId).executeAsOneOrNull()
+            ?: throw IllegalArgumentException("Bill not found")
+        require(billRow.is_paid == 0L) { "Bill is already marked as paid for this cycle." }
+
+        val existingPayments = db.pocketPilotQueries.selectBillPaymentsForBill(billId).executeAsList()
+        val sameDayDuplicate = existingPayments.any {
+            it.amount_minor == amount.minorUnits &&
+                (it.paid_at_epoch_ms / 86_400_000L) == (paidAtEpochMs / 86_400_000L)
+        }
+        require(!sameDayDuplicate) { "Duplicate bill payment detected for today." }
+
+        val billType = BillType.fromString(billRow.bill_type)
+        val frequency = BillFrequency.fromString(billRow.frequency)
+        val payingAcc = db.pocketPilotQueries.selectAccountById(payingAccountId).executeAsOneOrNull()
+            ?: throw IllegalArgumentException("Paying account not found")
+        require(CurrencyCode.fromCode(payingAcc.currency_code) == amount.currency) {
+            "Payment currency must match paying account currency"
+        }
+
+        val linkedAcc = billRow.account_id?.let {
+            db.pocketPilotQueries.selectAccountById(it).executeAsOneOrNull()
+        }
+        val isCreditCardSettlement = billType == BillType.CREDIT_CARD_STATEMENT &&
+            linkedAcc != null &&
+            AccountType.fromString(linkedAcc.account_type).isLiability &&
+            linkedAcc.id != payingAcc.id
+
+        var txId: String? = null
+        var trfId: String? = null
+
+        if (isCreditCardSettlement) {
+            // Settlement reduces credit card liability via internal transfer (no double-counted expense)
+            val transfer = createTransfer(
+                fromAccountId = payingAcc.id,
+                toAccountId = linkedAcc!!.id,
+                amount = amount,
+                note = "Bill settlement: ${billRow.title}",
+                occurredAtEpochMs = paidAtEpochMs,
+            )
+            trfId = transfer.id
+        } else {
+            val catId = when (billType) {
+                BillType.RENT -> "cat-housing"
+                BillType.ELECTRICITY, BillType.WATER, BillType.INTERNET, BillType.MOBILE_RECHARGE -> "cat-utilities"
+                else -> "cat-utilities"
+            }
+            val tx = addTransaction(
+                accountId = payingAcc.id,
+                categoryId = catId,
+                kind = TransactionKind.EXPENSE,
+                amount = amount,
+                title = billRow.title,
+                notes = note.ifBlank { "Bill payment (${billType.label})" },
+                tags = if (billType == BillType.CREDIT_CARD_STATEMENT) listOf("credit-card-payment") else listOf("bill-payment"),
+                occurredAtEpochMs = paidAtEpochMs,
+            )
+            txId = tx.id
+        }
+
+        val paymentId = nextId("bpay")
+        db.pocketPilotQueries.insertBillPayment(
+            id = paymentId,
+            bill_id = billId,
+            account_id = payingAcc.id,
+            transaction_id = txId,
+            transfer_id = trfId,
+            amount_minor = amount.minorUnits,
+            currency_code = amount.currency.code,
+            paid_at_epoch_ms = paidAtEpochMs,
+            note = note.trim(),
+        )
+
+        val nextDue = if (frequency == BillFrequency.ONE_TIME) {
+            billRow.due_at_epoch_ms
+        } else {
+            BillsSubscriptionsEngine.advanceDueDate(billRow.due_at_epoch_ms, frequency)
+        }
+        val nextPaidFlag = if (frequency == BillFrequency.ONE_TIME) 1L else 0L
+
+        db.pocketPilotQueries.updateBill(
+            title = billRow.title,
+            bill_type = billRow.bill_type,
+            amount_minor = billRow.amount_minor,
+            currency_code = billRow.currency_code,
+            due_at_epoch_ms = nextDue,
+            frequency = billRow.frequency,
+            account_id = billRow.account_id,
+            provider_reference = billRow.provider_reference,
+            reminder_enabled = billRow.reminder_enabled,
+            reminder_lead_days = billRow.reminder_lead_days,
+            is_archived = billRow.is_archived,
+            is_paid = nextPaidFlag,
+            id = billId,
+        )
+
+        return BillPaymentRecord(
+            id = paymentId,
+            billId = billId,
+            billTitle = billRow.title,
+            accountId = payingAcc.id,
+            accountName = payingAcc.name,
+            transactionId = txId,
+            transferId = trfId,
+            amount = amount,
+            paidAtEpochMs = paidAtEpochMs,
+            note = note.trim(),
+        )
+    }
+
+    override fun observeSubscriptions(): Flow<List<SubscriptionItem>> =
+        db.pocketPilotQueries.selectAllSubscriptions()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                rows.map { row ->
+                    SubscriptionItem(
+                        id = row.id,
+                        name = row.name,
+                        provider = row.provider,
+                        categoryId = row.category_id,
+                        categoryName = row.category_name,
+                        amount = Money(row.amount_minor, CurrencyCode.fromCode(row.currency_code)),
+                        cycle = SubscriptionCycle.fromString(row.billing_cycle),
+                        nextBillingEpochMs = row.next_billing_epoch_ms,
+                        trialEndEpochMs = row.trial_end_epoch_ms,
+                        status = SubscriptionStatus.fromString(row.status),
+                        reminderEnabled = row.reminder_enabled != 0L,
+                        reminderLeadDays = row.reminder_lead_days.toInt(),
+                        createdAtEpochMs = row.created_at_epoch_ms,
+                    )
+                }
+            }
+
+    override suspend fun createSubscription(
+        name: String,
+        provider: String,
+        categoryId: String?,
+        amount: Money,
+        cycle: SubscriptionCycle,
+        nextBillingEpochMs: Long,
+        trialEndEpochMs: Long?,
+        reminderEnabled: Boolean,
+        reminderLeadDays: Int,
+    ): SubscriptionItem {
+        val cleanName = name.trim()
+        require(cleanName.isNotEmpty()) { "Subscription name cannot be empty" }
+        require(amount.isPositive) { "Subscription amount must be positive" }
+
+        val now = Clock.System.now().toEpochMilliseconds()
+        val id = nextId("sub")
+        db.pocketPilotQueries.insertSubscription(
+            id = id,
+            name = cleanName,
+            provider = provider.trim(),
+            category_id = categoryId,
+            amount_minor = amount.minorUnits,
+            currency_code = amount.currency.code,
+            billing_cycle = cycle.name,
+            next_billing_epoch_ms = nextBillingEpochMs,
+            trial_end_epoch_ms = trialEndEpochMs,
+            status = SubscriptionStatus.ACTIVE.name,
+            is_active = 1L,
+            reminder_enabled = if (reminderEnabled) 1L else 0L,
+            reminder_lead_days = reminderLeadDays.toLong(),
+            created_at_epoch_ms = now,
+        )
+        val catName = categoryId?.let { db.pocketPilotQueries.selectCategoryById(it).executeAsOneOrNull()?.name }
+        return SubscriptionItem(
+            id = id,
+            name = cleanName,
+            provider = provider.trim(),
+            categoryId = categoryId,
+            categoryName = catName,
+            amount = amount,
+            cycle = cycle,
+            nextBillingEpochMs = nextBillingEpochMs,
+            trialEndEpochMs = trialEndEpochMs,
+            status = SubscriptionStatus.ACTIVE,
+            reminderEnabled = reminderEnabled,
+            reminderLeadDays = reminderLeadDays,
+            createdAtEpochMs = now,
+        )
+    }
+
+    override suspend fun updateSubscription(
+        subscriptionId: String,
+        name: String,
+        provider: String,
+        categoryId: String?,
+        amount: Money,
+        cycle: SubscriptionCycle,
+        nextBillingEpochMs: Long,
+        trialEndEpochMs: Long?,
+        status: SubscriptionStatus,
+        reminderEnabled: Boolean,
+        reminderLeadDays: Int,
+    ) {
+        val cleanName = name.trim()
+        require(cleanName.isNotEmpty()) { "Subscription name cannot be empty" }
+        require(amount.isPositive) { "Subscription amount must be positive" }
+        db.pocketPilotQueries.updateSubscription(
+            name = cleanName,
+            provider = provider.trim(),
+            category_id = categoryId,
+            amount_minor = amount.minorUnits,
+            currency_code = amount.currency.code,
+            billing_cycle = cycle.name,
+            next_billing_epoch_ms = nextBillingEpochMs,
+            trial_end_epoch_ms = trialEndEpochMs,
+            status = status.name,
+            is_active = if (status == SubscriptionStatus.ACTIVE) 1L else 0L,
+            reminder_enabled = if (reminderEnabled) 1L else 0L,
+            reminder_lead_days = reminderLeadDays.toLong(),
+            id = subscriptionId,
+        )
+    }
+
+    override suspend fun deleteSubscription(subscriptionId: String) {
+        db.pocketPilotQueries.deleteSubscriptionById(subscriptionId)
+    }
+
     override suspend fun seedStarterDataIfEmpty() {
         val existingCategories = db.pocketPilotQueries.selectAllCategories().executeAsList()
         if (existingCategories.isEmpty()) {
@@ -844,6 +1307,51 @@ class SqlDelightFinanceRepository(
                 contributionFrequency = ContributionFrequency.MONTHLY,
                 plannedContribution = Money.ofMajor(10_000, currency),
                 priority = GoalPriority.MEDIUM,
+            )
+
+            createBill(
+                title = "Apartment Rent",
+                billType = BillType.RENT,
+                amount = Money.ofMajor(18_500, currency),
+                dueAtEpochMs = now + 4 * dayMs,
+                frequency = BillFrequency.MONTHLY,
+                accountId = savings.id,
+                providerReference = "Unit 4B",
+            )
+            createBill(
+                title = "Fiber Internet",
+                billType = BillType.INTERNET,
+                amount = Money.ofMajor(999, currency),
+                dueAtEpochMs = now + 7 * dayMs,
+                frequency = BillFrequency.MONTHLY,
+                accountId = wallet.id,
+                providerReference = "ACT-88421",
+            )
+            createBill(
+                title = "Titanium Card Statement",
+                billType = BillType.CREDIT_CARD_STATEMENT,
+                amount = Money.ofMajor(8_400, currency),
+                dueAtEpochMs = now + 11 * dayMs,
+                frequency = BillFrequency.MONTHLY,
+                accountId = credit.id,
+                providerReference = "Stmt Dec",
+            )
+
+            createSubscription(
+                name = "Cloud Hosting & Domain",
+                provider = "CloudHost",
+                categoryId = "cat-subs",
+                amount = Money.ofMajor(1_450, currency),
+                cycle = SubscriptionCycle.MONTHLY,
+                nextBillingEpochMs = now + 12 * dayMs,
+            )
+            createSubscription(
+                name = "Pro Workspace Suite",
+                provider = "OfficeCloud",
+                categoryId = "cat-subs",
+                amount = Money.ofMajor(4_999, currency),
+                cycle = SubscriptionCycle.YEARLY,
+                nextBillingEpochMs = now + 45 * dayMs,
             )
         }
     }

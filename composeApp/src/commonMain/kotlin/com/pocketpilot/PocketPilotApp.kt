@@ -82,6 +82,7 @@ import com.pocketpilot.domain.wellness.WellnessReport
 import com.pocketpilot.feature.accounts.AccountsScreen
 import com.pocketpilot.feature.ai.AiAssistantScreen
 import com.pocketpilot.feature.analytics.AnalyticsScreen
+import com.pocketpilot.feature.bills.BillsSubscriptionsScreen
 import com.pocketpilot.feature.budgets.BudgetsScreen
 import com.pocketpilot.feature.csvimport.CsvImportScreen
 import com.pocketpilot.feature.dashboard.DashboardScreen
@@ -91,6 +92,7 @@ import com.pocketpilot.feature.goals.SavingsGoalsScreen
 import com.pocketpilot.feature.navigation.PocketPilotDestination
 import com.pocketpilot.feature.simulator.SimulatorScreen
 import com.pocketpilot.feature.transactions.TransactionsScreen
+import com.pocketpilot.feature.voice.VoiceEntryScreen
 import com.pocketpilot.feature.wellness.WellnessScreen
 import com.pocketpilot.intelligence.ai.AiConsentSettings
 import com.pocketpilot.intelligence.ai.AiMessage
@@ -213,6 +215,10 @@ fun PocketPilotApp() {
                     )
                 }
 
+                val bills by remember(repo) { repo.observeBills() }.collectAsState(initial = emptyList())
+                val billPayments by remember(repo) { repo.observeBillPayments() }.collectAsState(initial = emptyList())
+                val subscriptions by remember(repo) { repo.observeSubscriptions() }.collectAsState(initial = emptyList())
+
                 val aiConsent by remember(repo) { repo.observeAIConsent() }.collectAsState(initial = AiConsentSettings())
                 val aiMessages by remember(repo) { repo.observeAIConversations() }.collectAsState(initial = emptyList())
                 val readOnlyTools = remember(
@@ -285,6 +291,9 @@ fun PocketPilotApp() {
                             simulatorBaseline = simulatorBaseline,
                             goals = goals,
                             goalContributions = goalContributions,
+                            bills = bills,
+                            billPayments = billPayments,
+                            subscriptions = subscriptions,
                             onNavigate = { selectedDestination = it },
                             onNavigateHome = { selectedDestination = PocketPilotDestination.HOME },
                         )
@@ -545,6 +554,9 @@ private fun DestinationContent(
     simulatorBaseline: SimulatorBaseline,
     goals: List<SavingsGoal>,
     goalContributions: List<com.pocketpilot.domain.goals.GoalContribution>,
+    bills: List<com.pocketpilot.domain.bills.BillItem>,
+    billPayments: List<com.pocketpilot.domain.bills.BillPaymentRecord>,
+    subscriptions: List<com.pocketpilot.domain.bills.SubscriptionItem>,
     onNavigate: (PocketPilotDestination) -> Unit,
     onNavigateHome: () -> Unit,
 ) {
@@ -560,6 +572,8 @@ private fun DestinationContent(
             onQuickOpenWellness = { onNavigate(PocketPilotDestination.WELLNESS) },
             onQuickOpenAi = { onNavigate(PocketPilotDestination.AI_ASSISTANT) },
             onQuickOpenSimulator = { onNavigate(PocketPilotDestination.SIMULATOR) },
+            onQuickOpenVoice = { onNavigate(PocketPilotDestination.VOICE_ENTRY) },
+            onQuickOpenBills = { onNavigate(PocketPilotDestination.BILLS) },
         )
 
         PocketPilotDestination.ACCOUNTS -> AccountsScreen(
@@ -633,6 +647,21 @@ private fun DestinationContent(
             baseline = simulatorBaseline,
             goals = goals,
             goalContributions = goalContributions,
+            isSensitiveHidden = dashboardState.isSensitiveHidden,
+        )
+
+        PocketPilotDestination.VOICE_ENTRY -> VoiceEntryScreen(
+            accounts = accounts,
+            categories = categories,
+            repository = repository,
+        )
+
+        PocketPilotDestination.BILLS -> BillsSubscriptionsScreen(
+            bills = bills,
+            billPayments = billPayments,
+            subscriptions = subscriptions,
+            accounts = accounts,
+            repository = repository,
             isSensitiveHidden = dashboardState.isSensitiveHidden,
         )
 

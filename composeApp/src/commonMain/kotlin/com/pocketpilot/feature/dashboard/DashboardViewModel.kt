@@ -8,6 +8,8 @@ import com.pocketpilot.data.repository.FinanceRepository
 import com.pocketpilot.domain.analytics.AnalyticsDateRange
 import com.pocketpilot.domain.analytics.AnalyticsEngine
 import com.pocketpilot.domain.analytics.AnalyticsFilter
+import com.pocketpilot.domain.bills.BillDisplayStatus
+import com.pocketpilot.domain.bills.BillsSubscriptionsEngine
 import com.pocketpilot.domain.budget.BudgetEngine
 import com.pocketpilot.domain.csv.CsvImportResult
 import com.pocketpilot.domain.goals.SavingsGoalEngine
@@ -38,7 +40,27 @@ class DashboardViewModel(
                     repository.observeBudgets(),
                     repository.observeSavingsGoals(),
                     repository.observeAllGoalContributions(),
-                ) { summary, transactions, budgets, goals, contributions ->
+                    repository.observeBills(),
+                    repository.observeSubscriptions(),
+                    repository.observeBillPayments(),
+                ) { values ->
+                    @Suppress("UNCHECKED_CAST")
+                    val summary = values[0] as com.pocketpilot.domain.model.AccountSummary
+                    @Suppress("UNCHECKED_CAST")
+                    val transactions = values[1] as List<com.pocketpilot.domain.model.TransactionItem>
+                    @Suppress("UNCHECKED_CAST")
+                    val budgets = values[2] as List<com.pocketpilot.domain.budget.BudgetDefinition>
+                    @Suppress("UNCHECKED_CAST")
+                    val goals = values[3] as List<com.pocketpilot.domain.goals.SavingsGoal>
+                    @Suppress("UNCHECKED_CAST")
+                    val contributions = values[4] as List<com.pocketpilot.domain.goals.GoalContribution>
+                    @Suppress("UNCHECKED_CAST")
+                    val bills = values[5] as List<com.pocketpilot.domain.bills.BillItem>
+                    @Suppress("UNCHECKED_CAST")
+                    val subscriptions = values[6] as List<com.pocketpilot.domain.bills.SubscriptionItem>
+                    @Suppress("UNCHECKED_CAST")
+                    val billPayments = values[7] as List<com.pocketpilot.domain.bills.BillPaymentRecord>
+
                     val nowMs = Clock.System.now().toEpochMilliseconds()
                     val budgetOverview = BudgetEngine.evaluateAll(
                         budgets = budgets,
@@ -61,6 +83,9 @@ class DashboardViewModel(
                         goalEvaluations = goalEvaluations,
                         currency = currency,
                     )
+                    val subSummary = BillsSubscriptionsEngine.summarizeSubscriptions(subscriptions, currency, nowMs)
+                    val monthlyRecurring = BillsSubscriptionsEngine.totalMonthlyRecurringBills(bills, currency) + subSummary.monthlyEquivalent
+                    val overdueCount = bills.count { BillsSubscriptionsEngine.computeBillStatus(it, nowMs) == BillDisplayStatus.OVERDUE }
 
                     val recent = transactions
                         .filter { it.amount.currency == currency }
@@ -76,14 +101,21 @@ class DashboardViewModel(
                             )
                         }
 
-                    Triple(
-                        Triple(summary, analytics, budgetOverview),
-                        Triple(goalEvaluations, wellness, recent),
-                        Unit,
-                    )
-                }.collect { (firstTriple, secondTriple, _) ->
-                    val (summary, analytics, budgetOverview) = firstTriple
-                    val (goalEvaluations, wellness, recent) = secondTriple
+                    val mappedBills = bills.filter { !it.isPaid }.take(4).map { b ->
+                        val status = BillsSubscriptionsEngine.computeBillStatus(b, nowMs)
+                        DashboardBillItem(
+                            id = b.id,
+                            title = b.title,
+                            dueLabel = "${status.label} • ${b.frequency.label}",
+                            amount = b.amount,
+                        )
+                    }
+
+                    val nextSub = subscriptions
+                        .firstOrNull { it.status == com.pocketpilot.domain.bills.SubscriptionStatus.ACTIVE }
+                        ?.let { "${it.name} (${it.amount.format()})" }
+                    val recentPay = billPayments.firstOrNull()?.let { "Paid ${it.billTitle} (${it.amount.format()})" }
+
                     _uiState.update { current ->
                         current.copy(
                             netWorth = summary.netWorth,
@@ -122,15 +154,20 @@ class DashboardViewModel(
                                     targetDateLabel = eval.estimatedCompletionLabel,
                                 )
                             },
+                            upcomingBills = mappedBills,
+                            overdueBillsCount = overdueCount,
+                            monthlyRecurringTotal = monthlyRecurring,
+                            nextSubscriptionLabel = nextSub,
+                            recentBillPaymentLabel = recentPay,
                             wellnessScore = wellness.totalScore,
                             wellnessBand = wellness.bandLabel,
                             wellnessTopAction = wellness.recommendations.firstOrNull() ?: "",
                             aiSummary = "Savings rate: ${analytics.savingsRatePercent}% (${analytics.netSavings.format()}). " +
                                 "Habit Wellness: ${wellness.totalScore}/100 (${wellness.bandLabel}). " +
-                                "Budget utilization: ${budgetOverview.overallUtilizationBasisPoints / 100}%.",
+                                "Recurring commitments: ${monthlyRecurring.format()}/mo.",
                         )
                     }
-                }
+                }.collect {}
             }
         }
     }

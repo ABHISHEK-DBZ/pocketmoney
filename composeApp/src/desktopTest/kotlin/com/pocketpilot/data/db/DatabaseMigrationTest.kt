@@ -77,6 +77,38 @@ class DatabaseMigrationTest {
 
         driver.execute(
             null,
+            """
+            CREATE TABLE Bill (
+                id TEXT NOT NULL PRIMARY KEY,
+                title TEXT NOT NULL,
+                amount_minor INTEGER NOT NULL,
+                currency_code TEXT NOT NULL,
+                due_at_epoch_ms INTEGER NOT NULL,
+                recurring_rule_id TEXT,
+                is_paid INTEGER NOT NULL DEFAULT 0
+            );
+            """.trimIndent(),
+            0,
+        ).await()
+
+        driver.execute(
+            null,
+            """
+            CREATE TABLE Subscription (
+                id TEXT NOT NULL PRIMARY KEY,
+                name TEXT NOT NULL,
+                amount_minor INTEGER NOT NULL,
+                currency_code TEXT NOT NULL,
+                billing_cycle TEXT NOT NULL,
+                next_billing_epoch_ms INTEGER NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1
+            );
+            """.trimIndent(),
+            0,
+        ).await()
+
+        driver.execute(
+            null,
             "INSERT INTO FinancialAccount VALUES ('acc-1', 'Primary', 'SAVINGS', 'INR', 500000, 500000, NULL, 0, 1000, 1000);",
             0,
         ).await()

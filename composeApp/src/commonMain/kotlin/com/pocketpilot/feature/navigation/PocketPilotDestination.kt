@@ -7,6 +7,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material.icons.outlined.Schedule
@@ -32,7 +33,8 @@ enum class PocketPilotDestination(
     CSV_IMPORT("CSV Import", Icons.Outlined.UploadFile, isPrimaryBottomNav = false, plannedPhase = 3),
     SAVINGS_GOALS("Savings Goals", Icons.Outlined.Savings, isPrimaryBottomNav = false, plannedPhase = 4),
     WELLNESS("Wellness", Icons.Outlined.FavoriteBorder, isPrimaryBottomNav = false, plannedPhase = 4),
-    BILLS("Bills", Icons.Outlined.Schedule, isPrimaryBottomNav = false, plannedPhase = 6),
+    VOICE_ENTRY("Voice Entry", Icons.Outlined.Mic, isPrimaryBottomNav = false, plannedPhase = 6),
+    BILLS("Bills & Subs", Icons.Outlined.Schedule, isPrimaryBottomNav = false, plannedPhase = 6),
     SIMULATOR("Simulator", Icons.Outlined.Science, isPrimaryBottomNav = false, plannedPhase = 5),
     SECURITY("Security", Icons.Outlined.Security, isPrimaryBottomNav = false, plannedPhase = 7),
     SETTINGS("Settings", Icons.Outlined.Settings, isPrimaryBottomNav = false, plannedPhase = 7),
