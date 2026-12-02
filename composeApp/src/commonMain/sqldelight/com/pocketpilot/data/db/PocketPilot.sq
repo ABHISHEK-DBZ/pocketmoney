@@ -637,3 +637,85 @@ INSERT OR REPLACE INTO BankConnection(
 
 deleteBankConnectionById:
 DELETE FROM BankConnection WHERE id = ?;
+
+-- User Profile & App Preferences (v6)
+CREATE TABLE IF NOT EXISTS UserProfileSettings (
+    id TEXT NOT NULL PRIMARY KEY,
+    profile_name TEXT NOT NULL DEFAULT '',
+    preferred_currency TEXT NOT NULL DEFAULT 'INR',
+    onboarding_completed INTEGER NOT NULL DEFAULT 0,
+    demo_mode_enabled INTEGER NOT NULL DEFAULT 0,
+    notifications_enabled INTEGER NOT NULL DEFAULT 0,
+    notification_lead_days INTEGER NOT NULL DEFAULT 3,
+    reduced_motion INTEGER NOT NULL DEFAULT 0,
+    emergency_reserve_months INTEGER NOT NULL DEFAULT 6,
+    updated_at_epoch_ms INTEGER NOT NULL DEFAULT 0
+);
+
+selectUserProfileSettings:
+SELECT * FROM UserProfileSettings WHERE id = 'default';
+
+upsertUserProfileSettings:
+INSERT OR REPLACE INTO UserProfileSettings(
+    id, profile_name, preferred_currency, onboarding_completed, demo_mode_enabled,
+    notifications_enabled, notification_lead_days, reduced_motion, emergency_reserve_months, updated_at_epoch_ms
+) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- Persisted Notification Centre (v6)
+CREATE TABLE IF NOT EXISTS AppNotification (
+    id TEXT NOT NULL PRIMARY KEY,
+    type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created_at_epoch_ms INTEGER NOT NULL,
+    is_read INTEGER NOT NULL DEFAULT 0,
+    deep_link TEXT NOT NULL,
+    entity_id TEXT,
+    dedup_key TEXT NOT NULL UNIQUE
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_notification_read
+    ON AppNotification(is_read, created_at_epoch_ms DESC);
+
+selectAllNotifications:
+SELECT * FROM AppNotification ORDER BY created_at_epoch_ms DESC;
+
+selectUnreadNotificationCount:
+SELECT COUNT(*) FROM AppNotification WHERE is_read = 0;
+
+insertNotificationIgnore:
+INSERT OR IGNORE INTO AppNotification(
+    id, type, title, message, created_at_epoch_ms, is_read, deep_link, entity_id, dedup_key
+) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?);
+
+markNotificationRead:
+UPDATE AppNotification SET is_read = 1 WHERE id = ?;
+
+markAllNotificationsRead:
+UPDATE AppNotification SET is_read = 1 WHERE is_read = 0;
+
+deleteNotificationById:
+DELETE FROM AppNotification WHERE id = ?;
+
+deleteAllNotifications:
+DELETE FROM AppNotification;
+
+-- Demo-only isolation cleanup (never deletes real user records)
+deleteDemoBillPayments:
+DELETE FROM BillPayment WHERE id LIKE 'demo-%' OR bill_id LIKE 'demo-%';
+deleteDemoBills:
+DELETE FROM Bill WHERE id LIKE 'demo-%';
+deleteDemoSubscriptions:
+DELETE FROM Subscription WHERE id LIKE 'demo-%';
+deleteDemoGoalContributions:
+DELETE FROM GoalContribution WHERE id LIKE 'demo-%' OR goal_id LIKE 'demo-%';
+deleteDemoGoals:
+DELETE FROM SavingsGoal WHERE id LIKE 'demo-%';
+deleteDemoBudgets:
+DELETE FROM Budget WHERE id LIKE 'demo-%';
+deleteDemoTransfers:
+DELETE FROM Transfer WHERE id LIKE 'demo-%';
+deleteDemoTransactions:
+DELETE FROM TransactionRecord WHERE id LIKE 'demo-%' OR account_id LIKE 'demo-%';
+deleteDemoAccounts:
+DELETE FROM FinancialAccount WHERE id LIKE 'demo-%';

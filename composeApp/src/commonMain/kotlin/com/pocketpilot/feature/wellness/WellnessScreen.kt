@@ -41,7 +41,7 @@ fun WellnessScreen(
             Spacer(modifier = Modifier.height(4.dp))
             Text("Financial Wellness", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
             Text(
-                "Explainable habit score, milestones, and saving challenges",
+                "Explainable habit score, milestones, and saving challenges (not an official credit score)",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.textMuted,
             )

@@ -4,6 +4,10 @@ import app.cash.sqldelight.async.coroutines.awaitAsList
 import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
+import app.cash.sqldelight.coroutines.mapToOneOrNull
+import com.pocketpilot.domain.notifications.AppNotificationItem
+import com.pocketpilot.domain.notifications.AppNotificationType
+import com.pocketpilot.domain.notifications.NotificationCandidate
 import com.pocketpilot.core.money.CurrencyCode
 import com.pocketpilot.core.money.Money
 import com.pocketpilot.core.money.sumOrZero
@@ -56,6 +60,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.Clock
+
+data class UserProfileSettingsState(
+    val profileName: String = "",
+    val preferredCurrency: CurrencyCode = CurrencyCode.INR,
+    val onboardingCompleted: Boolean = false,
+    val demoModeEnabled: Boolean = false,
+    val notificationsEnabled: Boolean = false,
+    val notificationLeadDays: Int = 3,
+    val reducedMotion: Boolean = false,
+    val emergencyReserveMonths: Int = 6,
+)
 
 interface FinanceRepository {
     fun observeAccounts(includeArchived: Boolean = false): Flow<List<FinancialAccount>>
@@ -226,6 +241,22 @@ interface FinanceRepository {
 
     suspend fun deleteSubscription(subscriptionId: String)
 
+    suspend fun seedDefaultCategoriesIfEmpty()
+
+    suspend fun seedDemoWorkspace()
+
+    suspend fun resetDemoWorkspace()
+
+    fun observeUserSettings(): Flow<UserProfileSettingsState>
+    suspend fun saveUserSettings(settings: UserProfileSettingsState)
+
+    fun observeNotifications(): Flow<List<AppNotificationItem>>
+    suspend fun syncNotifications(candidates: List<NotificationCandidate>)
+    suspend fun markNotificationRead(notificationId: String)
+    suspend fun markAllNotificationsRead()
+    suspend fun deleteNotification(notificationId: String)
+
+    @Deprecated("Use seedDefaultCategoriesIfEmpty() in production or seedDemoWorkspace() for explicit demo mode.")
     suspend fun seedStarterDataIfEmpty()
 
     suspend fun createAccount(
@@ -1347,6 +1378,10 @@ class SqlDelightFinanceRepository(
             }
 
     override suspend fun runSyncNow(): SyncBatchResult {
+        val profile = db.pocketPilotQueries.selectUserProfileSettings().awaitAsOneOrNull()
+        if (profile?.demo_mode_enabled == 1L) {
+            return SyncBatchResult(0, 0, 0, "Demo mode active — demo data is never synced to cloud.")
+        }
         val consent = db.pocketPilotQueries.selectAIConsent().awaitAsOneOrNull()
         val syncAllowed = consent?.sync_consent_enabled != 0L && consent != null
         val result = syncCoordinator.processPending(syncConsentEnabled = syncAllowed)
@@ -1408,20 +1443,105 @@ class SqlDelightFinanceRepository(
             db.pocketPilotQueries.deleteAllSyncConflicts()
             db.pocketPilotQueries.deleteAllSyncOperations()
             db.pocketPilotQueries.deleteAllSyncTombstones()
+            db.pocketPilotQueries.deleteAllNotifications()
+            db.pocketPilotQueries.upsertUserProfileSettings("", CurrencyCode.INR.code, 0L, 0L, 0L, 3L, 0L, 6L, Clock.System.now().toEpochMilliseconds())
         }
     }
 
-    override suspend fun seedStarterDataIfEmpty() {
+    override fun observeUserSettings(): Flow<UserProfileSettingsState> =
+        db.pocketPilotQueries.selectUserProfileSettings()
+            .asFlow()
+            .mapToOneOrNull(Dispatchers.Default)
+            .map { row ->
+                if (row == null) {
+                    UserProfileSettingsState()
+                } else {
+                    UserProfileSettingsState(
+                        profileName = row.profile_name,
+                        preferredCurrency = CurrencyCode.fromCode(row.preferred_currency),
+                        onboardingCompleted = row.onboarding_completed != 0L,
+                        demoModeEnabled = row.demo_mode_enabled != 0L,
+                        notificationsEnabled = row.notifications_enabled != 0L,
+                        notificationLeadDays = row.notification_lead_days.toInt().coerceIn(1, 30),
+                        reducedMotion = row.reduced_motion != 0L,
+                        emergencyReserveMonths = row.emergency_reserve_months.toInt().coerceIn(1, 24),
+                    )
+                }
+            }
+
+    override suspend fun saveUserSettings(settings: UserProfileSettingsState) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        db.pocketPilotQueries.upsertUserProfileSettings(
+            profile_name = settings.profileName.trim(),
+            preferred_currency = settings.preferredCurrency.code,
+            onboarding_completed = if (settings.onboardingCompleted) 1L else 0L,
+            demo_mode_enabled = if (settings.demoModeEnabled) 1L else 0L,
+            notifications_enabled = if (settings.notificationsEnabled) 1L else 0L,
+            notification_lead_days = settings.notificationLeadDays.coerceIn(1, 30).toLong(),
+            reduced_motion = if (settings.reducedMotion) 1L else 0L,
+            emergency_reserve_months = settings.emergencyReserveMonths.coerceIn(1, 24).toLong(),
+            updated_at_epoch_ms = now,
+        )
+    }
+
+    override fun observeNotifications(): Flow<List<AppNotificationItem>> =
+        db.pocketPilotQueries.selectAllNotifications()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                rows.map { r ->
+                    AppNotificationItem(
+                        id = r.id,
+                        type = AppNotificationType.entries.firstOrNull { it.name == r.type } ?: AppNotificationType.UPCOMING_BILL,
+                        title = r.title,
+                        message = r.message,
+                        createdAtEpochMs = r.created_at_epoch_ms,
+                        isRead = r.is_read != 0L,
+                        deepLink = r.deep_link,
+                        entityId = r.entity_id,
+                        dedupKey = r.dedup_key,
+                    )
+                }
+            }
+
+    override suspend fun syncNotifications(candidates: List<NotificationCandidate>) {
+        candidates.forEach { c ->
+            db.pocketPilotQueries.insertNotificationIgnore(
+                id = nextId("notif"),
+                type = c.type.name,
+                title = c.title,
+                message = c.message,
+                created_at_epoch_ms = c.createdAtEpochMs,
+                deep_link = c.deepLink,
+                entity_id = c.entityId,
+                dedup_key = c.dedupKey,
+            )
+        }
+    }
+
+    override suspend fun markNotificationRead(notificationId: String) {
+        db.pocketPilotQueries.markNotificationRead(notificationId)
+    }
+
+    override suspend fun markAllNotificationsRead() {
+        db.pocketPilotQueries.markAllNotificationsRead()
+    }
+
+    override suspend fun deleteNotification(notificationId: String) {
+        db.pocketPilotQueries.deleteNotificationById(notificationId)
+    }
+
+    override suspend fun seedDefaultCategoriesIfEmpty() {
         val existingCategories = db.pocketPilotQueries.selectAllCategories().awaitAsList()
         if (existingCategories.isEmpty()) {
             val defaults = listOf(
-                Category("cat-salary", "Salary & Retainers", null, TransactionKind.INCOME, 0xFF34D399, false),
-                Category("cat-freelance", "Freelance Income", null, TransactionKind.INCOME, 0xFF10B981, false),
-                Category("cat-housing", "Housing & Rent", null, TransactionKind.EXPENSE, 0xFF38BDF8, false),
-                Category("cat-food", "Food & Dining", null, TransactionKind.EXPENSE, 0xFF10B981, false),
-                Category("cat-transport", "Transport", null, TransactionKind.EXPENSE, 0xFFFBBF24, false),
-                Category("cat-subs", "Subscriptions", null, TransactionKind.EXPENSE, 0xFFA78BFA, false),
-                Category("cat-utilities", "Utilities", null, TransactionKind.EXPENSE, 0xFFFB7185, false),
+                Category("cat-salary", "Salary & Retainers", null, TransactionKind.INCOME, 0xFF16875C, false),
+                Category("cat-freelance", "Freelance Income", null, TransactionKind.INCOME, 0xFF176B4A, false),
+                Category("cat-housing", "Housing & Rent", null, TransactionKind.EXPENSE, 0xFF5483B9, false),
+                Category("cat-food", "Food & Dining", null, TransactionKind.EXPENSE, 0xFF16875C, false),
+                Category("cat-transport", "Transport", null, TransactionKind.EXPENSE, 0xFFC98A35, false),
+                Category("cat-subs", "Subscriptions", null, TransactionKind.EXPENSE, 0xFF7C6EE6, false),
+                Category("cat-utilities", "Utilities", null, TransactionKind.EXPENSE, 0xFFD65F62, false),
             )
             defaults.forEach { cat ->
                 db.pocketPilotQueries.insertCategory(
@@ -1434,6 +1554,78 @@ class SqlDelightFinanceRepository(
                 )
             }
         }
+    }
+
+    override suspend fun resetDemoWorkspace() {
+        db.transaction {
+            db.pocketPilotQueries.deleteDemoBillPayments()
+            db.pocketPilotQueries.deleteDemoBills()
+            db.pocketPilotQueries.deleteDemoSubscriptions()
+            db.pocketPilotQueries.deleteDemoGoalContributions()
+            db.pocketPilotQueries.deleteDemoGoals()
+            db.pocketPilotQueries.deleteDemoBudgets()
+            db.pocketPilotQueries.deleteDemoTransfers()
+            db.pocketPilotQueries.deleteDemoTransactions()
+            db.pocketPilotQueries.deleteDemoAccounts()
+        }
+        val current = db.pocketPilotQueries.selectUserProfileSettings().awaitAsOneOrNull()
+        saveUserSettings(
+            UserProfileSettingsState(
+                profileName = current?.profile_name ?: "",
+                preferredCurrency = CurrencyCode.fromCode(current?.preferred_currency ?: CurrencyCode.INR.code),
+                onboardingCompleted = current?.onboarding_completed != 0L,
+                demoModeEnabled = false,
+                notificationsEnabled = current?.notifications_enabled != 0L,
+                notificationLeadDays = current?.notification_lead_days?.toInt() ?: 3,
+                reducedMotion = current?.reduced_motion != 0L,
+                emergencyReserveMonths = current?.emergency_reserve_months?.toInt() ?: 6,
+            ),
+        )
+    }
+
+    override suspend fun seedDemoWorkspace() {
+        seedDefaultCategoriesIfEmpty()
+        resetDemoWorkspace()
+        val now = Clock.System.now().toEpochMilliseconds()
+        val dayMs = 86_400_000L
+        val currency = CurrencyCode.INR
+
+        db.transaction {
+            db.pocketPilotQueries.insertAccount("demo-acc-savings", "[Demo] Primary Savings", AccountType.SAVINGS.name, currency.code, 125_000_00L, 179_850_00L, null, 0L, now, now)
+            db.pocketPilotQueries.insertAccount("demo-acc-wallet", "[Demo] UPI Wallet", AccountType.WALLET.name, currency.code, 12_800_00L, 12_800_00L, null, 0L, now, now)
+            db.pocketPilotQueries.insertAccount("demo-acc-credit", "[Demo] Titanium Credit Card", AccountType.CREDIT.name, currency.code, 8_400_00L, 8_400_00L, 100_000_00L, 0L, now, now)
+
+            db.pocketPilotQueries.insertTransaction("demo-tx-1", "demo-acc-savings", "cat-freelance", null, TransactionKind.INCOME.name, 32_000_00L, currency.code, "Client UI Retainer", "Demo milestone payout", "demo,freelance", now - dayMs / 2, null, null, "demo-fp-1", now, now)
+            db.pocketPilotQueries.insertTransaction("demo-tx-2", "demo-acc-savings", "cat-salary", null, TransactionKind.INCOME.name, 60_000_00L, currency.code, "Monthly Stipend", "Demo salary", "demo,salary", now - 5 * dayMs, null, null, "demo-fp-2", now, now)
+            db.pocketPilotQueries.insertTransaction("demo-tx-3", "demo-acc-savings", "cat-housing", null, TransactionKind.EXPENSE.name, 18_500_00L, currency.code, "Apartment Rent", "Demo rent", "demo,rent", now - 4 * dayMs, null, null, "demo-fp-3", now, now)
+            db.pocketPilotQueries.insertTransaction("demo-tx-4", "demo-acc-wallet", "cat-food", null, TransactionKind.EXPENSE.name, 2_450_00L, currency.code, "Whole Foods & Groceries", "Demo groceries", "demo,food", now - 2 * dayMs, null, null, "demo-fp-4", now, now)
+            db.pocketPilotQueries.insertTransaction("demo-tx-5", "demo-acc-credit", "cat-subs", null, TransactionKind.EXPENSE.name, 1_450_00L, currency.code, "Cloud Hosting", "Demo subscription", "demo,cloud", now - dayMs, null, null, "demo-fp-5", now, now)
+
+            db.pocketPilotQueries.insertBudget("demo-budget-food", "cat-food", "Food & Dining", BudgetPeriod.MONTHLY.name, 12_000_00L, currency.code, 0L, now)
+            db.pocketPilotQueries.insertBudget("demo-budget-subs", "cat-subs", "Subscriptions", BudgetPeriod.MONTHLY.name, 3_000_00L, currency.code, 0L, now)
+
+            db.pocketPilotQueries.insertGoal("demo-goal-1", "[Demo] Emergency Reserve", "6-month liquidity cushion", GoalTemplate.EMERGENCY_FUND.name, 300_000_00L, 120_000_00L, currency.code, now + 365 * dayMs, ContributionFrequency.MONTHLY.name, 15_000_00L, GoalPriority.HIGH.rank.toLong(), GoalStatus.ACTIVE.name, now)
+            db.pocketPilotQueries.insertBill("demo-bill-1", "[Demo] Apartment Rent", BillType.RENT.name, 18_500_00L, currency.code, now + 4 * dayMs, BillFrequency.MONTHLY.name, "demo-acc-savings", "Unit 4B", null, 0L, 1L, 3L, 0L, now)
+            db.pocketPilotQueries.insertSubscription("demo-sub-1", "[Demo] Cloud Hosting", "CloudHost", "cat-subs", 1_450_00L, currency.code, SubscriptionCycle.MONTHLY.name, now + 12 * dayMs, null, SubscriptionStatus.ACTIVE.name, 1L, 1L, 3L, now)
+        }
+        val current = db.pocketPilotQueries.selectUserProfileSettings().awaitAsOneOrNull()
+        saveUserSettings(
+            UserProfileSettingsState(
+                profileName = current?.profile_name ?: "",
+                preferredCurrency = CurrencyCode.fromCode(current?.preferred_currency ?: CurrencyCode.INR.code),
+                onboardingCompleted = true,
+                demoModeEnabled = true,
+                notificationsEnabled = current?.notifications_enabled != 0L,
+                notificationLeadDays = current?.notification_lead_days?.toInt() ?: 3,
+                reducedMotion = current?.reduced_motion != 0L,
+                emergencyReserveMonths = current?.emergency_reserve_months?.toInt() ?: 6,
+            ),
+        )
+    }
+
+    @Deprecated("Use seedDefaultCategoriesIfEmpty() in production or seedDemoWorkspace() for explicit demo mode.")
+    override suspend fun seedStarterDataIfEmpty() {
+        seedDefaultCategoriesIfEmpty()
 
         val existingAccounts = db.pocketPilotQueries.selectAllAccounts().awaitAsList()
         if (existingAccounts.isEmpty()) {

@@ -117,6 +117,15 @@ fun SimulatorScreen(
     ) {
         item {
             Spacer(modifier = Modifier.height(4.dp))
+            Text("What-If Simulator", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
+            Text(
+                "Scenario calculator only — does not modify actual accounts or transactions",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.infoBlue,
+            )
+        }
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

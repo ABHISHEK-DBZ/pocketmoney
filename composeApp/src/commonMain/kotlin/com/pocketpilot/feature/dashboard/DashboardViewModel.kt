@@ -2,9 +2,8 @@ package com.pocketpilot.feature.dashboard
 
 import com.pocketpilot.core.money.CurrencyCode
 import com.pocketpilot.core.money.Money
-import com.pocketpilot.core.money.sumOrZero
-import com.pocketpilot.core.ui.charts.CashFlowPoint
 import com.pocketpilot.data.repository.FinanceRepository
+import com.pocketpilot.data.repository.UserProfileSettingsState
 import com.pocketpilot.domain.analytics.AnalyticsDateRange
 import com.pocketpilot.domain.analytics.AnalyticsEngine
 import com.pocketpilot.domain.analytics.AnalyticsFilter
@@ -13,68 +12,83 @@ import com.pocketpilot.domain.bills.BillsSubscriptionsEngine
 import com.pocketpilot.domain.budget.BudgetEngine
 import com.pocketpilot.domain.csv.CsvImportResult
 import com.pocketpilot.domain.goals.SavingsGoalEngine
+import com.pocketpilot.domain.notifications.AppNotificationItem
+import com.pocketpilot.domain.notifications.NotificationEngine
 import com.pocketpilot.domain.wellness.WellnessEngine
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class DashboardViewModel(
     private val repository: FinanceRepository? = null,
     scope: CoroutineScope? = null,
 ) {
-    private val _uiState = MutableStateFlow(createInitialDemoState())
+    private val _uiState = MutableStateFlow(createEmptyState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
 
     init {
         if (repository != null && scope != null) {
             scope.launch {
-                val currency = CurrencyCode.INR
+                val baseFlow = repository.observeUserSettings().flatMapLatest { settings ->
+                    combine(
+                        repository.observeAccountSummary(settings.preferredCurrency),
+                        repository.observeAccounts(),
+                        repository.observeTransactions(),
+                        repository.observeBudgets(),
+                        repository.observeSavingsGoals(),
+                    ) { summary, accounts, transactions, budgets, goals ->
+                        BaseSnapshot(settings, summary, accounts, transactions, budgets, goals)
+                    }
+                }
                 combine(
-                    repository.observeAccountSummary(currency),
-                    repository.observeTransactions(),
-                    repository.observeBudgets(),
-                    repository.observeSavingsGoals(),
+                    baseFlow,
                     repository.observeAllGoalContributions(),
                     repository.observeBills(),
                     repository.observeSubscriptions(),
                     repository.observeBillPayments(),
+                    repository.observeNotifications(),
+                    repository.observeSyncOperations(),
+                    repository.observeSyncConflicts(),
                 ) { values ->
+                    val base = values[0] as BaseSnapshot
                     @Suppress("UNCHECKED_CAST")
-                    val summary = values[0] as com.pocketpilot.domain.model.AccountSummary
+                    val contributions = values[1] as List<com.pocketpilot.domain.goals.GoalContribution>
                     @Suppress("UNCHECKED_CAST")
-                    val transactions = values[1] as List<com.pocketpilot.domain.model.TransactionItem>
+                    val bills = values[2] as List<com.pocketpilot.domain.bills.BillItem>
                     @Suppress("UNCHECKED_CAST")
-                    val budgets = values[2] as List<com.pocketpilot.domain.budget.BudgetDefinition>
+                    val subscriptions = values[3] as List<com.pocketpilot.domain.bills.SubscriptionItem>
                     @Suppress("UNCHECKED_CAST")
-                    val goals = values[3] as List<com.pocketpilot.domain.goals.SavingsGoal>
+                    val billPayments = values[4] as List<com.pocketpilot.domain.bills.BillPaymentRecord>
                     @Suppress("UNCHECKED_CAST")
-                    val contributions = values[4] as List<com.pocketpilot.domain.goals.GoalContribution>
+                    val notifications = values[5] as List<AppNotificationItem>
                     @Suppress("UNCHECKED_CAST")
-                    val bills = values[5] as List<com.pocketpilot.domain.bills.BillItem>
+                    val syncOps = values[6] as List<com.pocketpilot.domain.sync.SyncOperationItem>
                     @Suppress("UNCHECKED_CAST")
-                    val subscriptions = values[6] as List<com.pocketpilot.domain.bills.SubscriptionItem>
-                    @Suppress("UNCHECKED_CAST")
-                    val billPayments = values[7] as List<com.pocketpilot.domain.bills.BillPaymentRecord>
+                    val syncConflicts = values[7] as List<com.pocketpilot.domain.sync.SyncConflictItem>
 
+                    val currency = base.settings.preferredCurrency
                     val nowMs = Clock.System.now().toEpochMilliseconds()
                     val budgetOverview = BudgetEngine.evaluateAll(
-                        budgets = budgets,
-                        transactions = transactions,
+                        budgets = base.budgets,
+                        transactions = base.transactions,
                         nowEpochMs = nowMs,
                         currency = currency,
                     )
                     val analytics = AnalyticsEngine.analyze(
-                        transactions = transactions,
+                        transactions = base.transactions,
                         budgetEvaluations = budgetOverview.evaluations,
                         filter = AnalyticsFilter(dateRange = AnalyticsDateRange.THIS_MONTH, currency = currency),
                         nowEpochMs = nowMs,
                     )
-                    val goalEvaluations = goals.map { goal ->
+                    val goalEvaluations = base.goals.map { goal ->
                         SavingsGoalEngine.evaluate(goal, contributions, nowMs)
                     }
                     val wellness = WellnessEngine.evaluate(
@@ -87,9 +101,40 @@ class DashboardViewModel(
                     val monthlyRecurring = BillsSubscriptionsEngine.totalMonthlyRecurringBills(bills, currency) + subSummary.monthlyEquivalent
                     val overdueCount = bills.count { BillsSubscriptionsEngine.computeBillStatus(it, nowMs) == BillDisplayStatus.OVERDUE }
 
-                    val recent = transactions
+                    // Sync persisted notifications deterministically from real domain state
+                    val candidates = NotificationEngine.evaluateCandidates(
+                        bills = bills,
+                        subscriptions = subscriptions,
+                        budgetOverview = budgetOverview,
+                        goalEvaluations = goalEvaluations,
+                        syncOperations = syncOps,
+                        syncConflicts = syncConflicts,
+                        leadDays = base.settings.notificationLeadDays,
+                        nowEpochMs = nowMs,
+                    )
+                    if (candidates.isNotEmpty()) {
+                        repository.syncNotifications(candidates)
+                    }
+
+                    // Genuine MoM comparison only when at least 2 months of non-zero cash-flow history exist
+                    val flowHistory = analytics.monthlyCashFlow
+                    val deltaPercent: Double? = if (flowHistory.size >= 2) {
+                        val prev = flowHistory[flowHistory.size - 2]
+                        val curr = flowHistory.last()
+                        val prevNet = prev.incomeMinor - prev.expenseMinor
+                        val currNet = curr.incomeMinor - curr.expenseMinor
+                        when {
+                            prevNet != 0L -> ((currNet - prevNet).toDouble() / kotlin.math.abs(prevNet).toDouble()) * 100.0
+                            prev.incomeMinor > 0L -> ((curr.incomeMinor - prev.incomeMinor).toDouble() / prev.incomeMinor.toDouble()) * 100.0
+                            else -> null
+                        }
+                    } else {
+                        null
+                    }
+
+                    val recent = base.transactions
                         .filter { it.amount.currency == currency }
-                        .take(5)
+                        .take(6)
                         .map { tx ->
                             DashboardTransactionItem(
                                 id = tx.id,
@@ -115,16 +160,34 @@ class DashboardViewModel(
                         .firstOrNull { it.status == com.pocketpilot.domain.bills.SubscriptionStatus.ACTIVE }
                         ?.let { "${it.name} (${it.amount.format()})" }
                     val recentPay = billPayments.firstOrNull()?.let { "Paid ${it.billTitle} (${it.amount.format()})" }
+                    val hasAccounts = base.accounts.isNotEmpty()
+                    val hasTransactions = base.transactions.isNotEmpty()
+
+                    val aiInsight = if (!hasTransactions) {
+                        "No transactions recorded yet. Add an entry or import a CSV statement for offline AI insights."
+                    } else {
+                        "Savings rate: ${analytics.savingsRatePercent}% (${analytics.netSavings.format()}). " +
+                            "Habit Wellness: ${wellness.totalScore}/100 (${wellness.bandLabel}). " +
+                            "Recurring commitments: ${monthlyRecurring.format()}/mo."
+                    }
 
                     _uiState.update { current ->
                         current.copy(
-                            netWorth = summary.netWorth,
-                            availableBalance = summary.availableBalance,
+                            currency = currency,
+                            profileName = base.settings.profileName,
+                            demoModeEnabled = base.settings.demoModeEnabled,
+                            hasAnyAccounts = hasAccounts,
+                            hasAnyTransactions = hasTransactions,
+                            totalAssets = base.summary.totalAssets,
+                            totalLiabilities = base.summary.totalLiabilities,
+                            netWorth = base.summary.netWorth,
+                            availableBalance = base.summary.availableBalance,
+                            netWorthDeltaPercent = deltaPercent,
                             monthlyIncome = analytics.totalIncome,
                             monthlyExpenses = analytics.totalExpenses,
                             monthlySavings = analytics.netSavings,
                             savingsRatePercent = analytics.savingsRatePercent,
-                            cashFlowHistory = analytics.monthlyCashFlow,
+                            cashFlowHistory = flowHistory,
                             expenseBreakdown = analytics.categoryBreakdown.map {
                                 DashboardExpenseCategory(
                                     name = it.categoryName,
@@ -160,11 +223,10 @@ class DashboardViewModel(
                             nextSubscriptionLabel = nextSub,
                             recentBillPaymentLabel = recentPay,
                             wellnessScore = wellness.totalScore,
-                            wellnessBand = wellness.bandLabel,
+                            wellnessBand = if (hasTransactions) wellness.bandLabel else "No Data Yet",
                             wellnessTopAction = wellness.recommendations.firstOrNull() ?: "",
-                            aiSummary = "Savings rate: ${analytics.savingsRatePercent}% (${analytics.netSavings.format()}). " +
-                                "Habit Wellness: ${wellness.totalScore}/100 (${wellness.bandLabel}). " +
-                                "Recurring commitments: ${monthlyRecurring.format()}/mo.",
+                            unreadNotificationsCount = notifications.count { !it.isRead },
+                            aiSummary = aiInsight,
                         )
                     }
                 }.collect {}
@@ -191,61 +253,19 @@ class DashboardViewModel(
 
     fun setWidgetVisible(widget: DashboardWidget, visible: Boolean) {
         _uiState.update { state ->
-            val updated = if (visible) {
-                state.visibleWidgets + widget
-            } else {
-                state.visibleWidgets - widget
-            }
+            val updated = if (visible) state.visibleWidgets + widget else state.visibleWidgets - widget
             state.copy(visibleWidgets = updated)
         }
     }
 
-    private fun createInitialDemoState(): DashboardUiState {
-        val currency = CurrencyCode.INR
-        val income = Money.ofMajor(92_000, currency)
-        val expenses = Money.ofMajor(48_350, currency)
-        val savings = income - expenses
-        val savingsRate = (savings.ratioBasisPointsOf(income) / 100).coerceIn(0, 100)
+    private fun createEmptyState(): DashboardUiState = DashboardUiState(currency = CurrencyCode.INR)
 
-        return DashboardUiState(
-            currency = currency,
-            netWorth = Money.ofMajor(4_86_500, currency),
-            availableBalance = Money.ofMajor(1_42_800, currency),
-            monthlyIncome = income,
-            monthlyExpenses = expenses,
-            monthlySavings = savings,
-            savingsRatePercent = savingsRate,
-            cashFlowHistory = listOf(
-                CashFlowPoint("Jul", 78_000_00L, 51_200_00L),
-                CashFlowPoint("Aug", 84_500_00L, 49_800_00L),
-                CashFlowPoint("Sep", 80_000_00L, 54_100_00L),
-                CashFlowPoint("Oct", 89_000_00L, 46_900_00L),
-                CashFlowPoint("Nov", 86_000_00L, 50_400_00L),
-                CashFlowPoint("Dec", income.minorUnits, expenses.minorUnits),
-            ),
-            expenseBreakdown = listOf(
-                DashboardExpenseCategory("Housing & Rent", Money.ofMajor(18_500, currency), 0xFF38BDF8),
-                DashboardExpenseCategory("Food & Dining", Money.ofMajor(11_400, currency), 0xFF10B981),
-                DashboardExpenseCategory("Transport", Money.ofMajor(6_250, currency), 0xFFFBBF24),
-                DashboardExpenseCategory("Subscriptions", Money.ofMajor(4_800, currency), 0xFFA78BFA),
-                DashboardExpenseCategory("Utilities", Money.ofMajor(7_400, currency), 0xFFFB7185),
-            ),
-            recentTransactions = emptyList(),
-            budgets = listOf(
-                DashboardBudgetItem("b-1", "Food & Dining", Money.ofMajor(11_400, currency), Money.ofMajor(14_000, currency)),
-                DashboardBudgetItem("b-2", "Transport", Money.ofMajor(6_250, currency), Money.ofMajor(6_000, currency)),
-                DashboardBudgetItem("b-3", "Utilities", Money.ofMajor(7_400, currency), Money.ofMajor(9_000, currency)),
-            ),
-            upcomingBills = listOf(
-                DashboardBillItem("bill-1", "Apartment Rent", "Due in 4 days", Money.ofMajor(18_500, currency)),
-                DashboardBillItem("bill-2", "Fiber Internet", "Due in 7 days", Money.ofMajor(999, currency)),
-                DashboardBillItem("bill-3", "Electricity", "Due in 11 days", Money.ofMajor(2_350, currency)),
-            ),
-            savingsGoals = listOf(
-                DashboardGoalItem("g-1", "Emergency Fund (6 mo)", Money.ofMajor(2_40_000, currency), Money.ofMajor(3_00_000, currency), "Mar 2027"),
-                DashboardGoalItem("g-2", "Workstation Upgrade", Money.ofMajor(68_000, currency), Money.ofMajor(1_10_000, currency), "Jun 2027"),
-            ),
-            aiSummary = "Your savings rate is $savingsRate% this month (${savings.format()} saved).",
-        )
-    }
+    private data class BaseSnapshot(
+        val settings: UserProfileSettingsState,
+        val summary: com.pocketpilot.domain.model.AccountSummary,
+        val accounts: List<com.pocketpilot.domain.model.FinancialAccount>,
+        val transactions: List<com.pocketpilot.domain.model.TransactionItem>,
+        val budgets: List<com.pocketpilot.domain.budget.BudgetDefinition>,
+        val goals: List<com.pocketpilot.domain.goals.SavingsGoal>,
+    )
 }
