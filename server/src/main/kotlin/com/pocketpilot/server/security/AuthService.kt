@@ -23,14 +23,20 @@ class AuthService(
     private val refreshTokenTtlMs = 30L * 24 * 60 * 60 * 1000L // 30 days
     private val random = SecureRandom()
 
+    companion object {
+        const val CURRENT_PBKDF2_ITERATIONS = 600_000
+        private const val LEGACY_PBKDF2_ITERATIONS = 120_000
+        private const val HASH_PREFIX = "\$pbkdf2-sha256\$"
+    }
+
     fun register(email: String, password: String, deviceName: String, platform: String): AuthResponse {
         val cleanEmail = email.trim().lowercase()
-        require(cleanEmail.contains("@") && cleanEmail.length >= 5) { "Invalid email address" }
-        require(password.length >= 8) { "Password must be at least 8 characters" }
+        require(cleanEmail.contains("@") && cleanEmail.length in 5..254) { "Invalid email address" }
+        require(password.length in 8..128) { "Password must be 8 to 128 characters" }
         require(deviceName.isNotBlank()) { "Device name is required" }
 
         val salt = randomHex(16)
-        val hash = pbkdf2Hex(password, salt)
+        val hash = encodePasswordHash(password, salt, CURRENT_PBKDF2_ITERATIONS)
         val userId = "usr_${UUID.randomUUID()}"
         val deviceId = "dev_${UUID.randomUUID()}"
         val now = System.currentTimeMillis()
@@ -38,7 +44,8 @@ class AuthService(
         db.inTransaction { conn ->
             conn.prepareStatement("SELECT 1 FROM users WHERE email = ?").use { ps ->
                 ps.setString(1, cleanEmail)
-                if (ps.executeQuery().next()) throw AuthException("Email already registered")
+                // Generic auth error to avoid user-enumeration
+                if (ps.executeQuery().next()) throw AuthException("Unable to complete registration")
             }
             conn.prepareStatement("INSERT INTO users(id, email, password_salt, password_hash, created_at_epoch_ms) VALUES (?, ?, ?, ?, ?)").use { ps ->
                 ps.setString(1, userId); ps.setString(2, cleanEmail); ps.setString(3, salt); ps.setString(4, hash); ps.setLong(5, now)
@@ -74,9 +81,21 @@ class AuthService(
             }
         }
 
-        val actualHash = pbkdf2Hex(password, salt)
-        if (!MessageDigest.isEqual(actualHash.encodeToByteArray(), expectedHash.encodeToByteArray())) {
+        val (valid, needsUpgrade) = verifyPasswordRecord(password, salt, expectedHash)
+        if (!valid) {
             throw AuthException("Invalid credentials")
+        }
+
+        // Gradual migration from legacy 120k PBKDF2 to 600k versioned PBKDF2 on successful login
+        if (needsUpgrade) {
+            val newSalt = randomHex(16)
+            val newHash = encodePasswordHash(password, newSalt, CURRENT_PBKDF2_ITERATIONS)
+            db.withConnection { conn ->
+                conn.prepareStatement("UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?").use { ps ->
+                    ps.setString(1, newSalt); ps.setString(2, newHash); ps.setString(3, userId)
+                    ps.executeUpdate()
+                }
+            }
         }
 
         val deviceId = "dev_${UUID.randomUUID()}"
@@ -89,50 +108,128 @@ class AuthService(
         return issueTokenPair(userId, deviceId, now)
     }
 
+    fun changePassword(userId: String, currentPassword: String, newPassword: String) {
+        require(newPassword.length in 8..128) { "New password must be 8 to 128 characters" }
+        var salt = ""
+        var expectedHash = ""
+        db.withConnection { conn ->
+            conn.prepareStatement("SELECT password_salt, password_hash FROM users WHERE id = ?").use { ps ->
+                ps.setString(1, userId)
+                val rs = ps.executeQuery()
+                if (!rs.next()) throw AuthException("Invalid credentials")
+                salt = rs.getString("password_salt")
+                expectedHash = rs.getString("password_hash")
+            }
+        }
+        val (valid, _) = verifyPasswordRecord(currentPassword, salt, expectedHash)
+        if (!valid) throw AuthException("Invalid credentials")
+
+        val newSalt = randomHex(16)
+        val newHash = encodePasswordHash(newPassword, newSalt, CURRENT_PBKDF2_ITERATIONS)
+        db.withConnection { conn ->
+            conn.prepareStatement("UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?").use { ps ->
+                ps.setString(1, newSalt); ps.setString(2, newHash); ps.setString(3, userId)
+                ps.executeUpdate()
+            }
+        }
+    }
+
+    fun logout(userId: String, deviceId: String) {
+        revokeDevice(userId, deviceId)
+    }
+
+    fun deleteAccount(userId: String, password: String): Boolean {
+        var salt = ""
+        var expectedHash = ""
+        db.withConnection { conn ->
+            conn.prepareStatement("SELECT password_salt, password_hash FROM users WHERE id = ?").use { ps ->
+                ps.setString(1, userId)
+                val rs = ps.executeQuery()
+                if (!rs.next()) throw AuthException("Invalid credentials")
+                salt = rs.getString("password_salt")
+                expectedHash = rs.getString("password_hash")
+            }
+        }
+        val (valid, _) = verifyPasswordRecord(password, salt, expectedHash)
+        if (!valid) throw AuthException("Invalid credentials")
+
+        return db.inTransaction { conn ->
+            listOf(
+                "DELETE FROM ai_audit_metadata WHERE user_id = ?",
+                "DELETE FROM backup_metadata WHERE user_id = ?",
+                "DELETE FROM sync_tombstones WHERE user_id = ?",
+                "DELETE FROM sync_entities WHERE user_id = ?",
+                "DELETE FROM consent_records WHERE user_id = ?",
+                "DELETE FROM refresh_tokens WHERE user_id = ?",
+                "DELETE FROM devices WHERE user_id = ?",
+            ).forEach { sql ->
+                conn.prepareStatement(sql).use { ps ->
+                    ps.setString(1, userId)
+                    ps.executeUpdate()
+                }
+            }
+            conn.prepareStatement("DELETE FROM users WHERE id = ?").use { ps ->
+                ps.setString(1, userId)
+                ps.executeUpdate() > 0
+            }
+        }
+    }
+
     fun refresh(refreshToken: String, deviceId: String): AuthResponse {
         val tokenHash = sha256Hex(refreshToken)
         val now = System.currentTimeMillis()
+        var replayTargetDevice: String? = null
 
-        val userId = db.inTransaction { conn ->
-            var foundId = ""
-            var foundUserId = ""
-            var foundDeviceId = ""
-            var expiresAt = 0L
-            var isRevoked = false
+        val result = runCatching {
+            db.inTransaction { conn ->
+                var foundId = ""
+                var foundUserId = ""
+                var foundDeviceId = ""
+                var expiresAt = 0L
+                var isRevoked = false
 
-            conn.prepareStatement("SELECT id, user_id, device_id, expires_at_epoch_ms, is_revoked FROM refresh_tokens WHERE token_hash = ?").use { ps ->
-                ps.setString(1, tokenHash)
-                val rs = ps.executeQuery()
-                if (!rs.next()) throw AuthException("Invalid refresh token")
-                foundId = rs.getString("id")
-                foundUserId = rs.getString("user_id")
-                foundDeviceId = rs.getString("device_id")
-                expiresAt = rs.getLong("expires_at_epoch_ms")
-                isRevoked = rs.getBoolean("is_revoked")
-            }
+                conn.prepareStatement("SELECT id, user_id, device_id, expires_at_epoch_ms, is_revoked FROM refresh_tokens WHERE token_hash = ?").use { ps ->
+                    ps.setString(1, tokenHash)
+                    val rs = ps.executeQuery()
+                    if (!rs.next()) throw AuthException("Invalid refresh token")
+                    foundId = rs.getString("id")
+                    foundUserId = rs.getString("user_id")
+                    foundDeviceId = rs.getString("device_id")
+                    expiresAt = rs.getLong("expires_at_epoch_ms")
+                    isRevoked = rs.getBoolean("is_revoked")
+                }
 
-            if (foundDeviceId != deviceId) throw AuthException("Device mismatch")
+                if (foundDeviceId != deviceId) throw AuthException("Device mismatch")
 
-            // Replay detection: if a rotated/revoked refresh token is reused, revoke all tokens for this device
-            if (isRevoked || expiresAt < now) {
-                conn.prepareStatement("UPDATE refresh_tokens SET is_revoked = TRUE WHERE device_id = ?").use { ps ->
-                    ps.setString(1, foundDeviceId)
+                if (isRevoked || expiresAt < now) {
+                    replayTargetDevice = foundDeviceId
+                    throw AuthException("Refresh token expired or replayed")
+                }
+
+                conn.prepareStatement("UPDATE refresh_tokens SET is_revoked = TRUE WHERE id = ?").use { ps ->
+                    ps.setString(1, foundId)
                     ps.executeUpdate()
                 }
-                throw AuthException("Refresh token expired or replayed")
+                conn.prepareStatement("UPDATE devices SET last_seen_epoch_ms = ? WHERE id = ? AND is_revoked = FALSE").use { ps ->
+                    ps.setLong(1, now); ps.setString(2, foundDeviceId)
+                    if (ps.executeUpdate() == 0) throw AuthException("Device has been revoked")
+                }
+                foundUserId
             }
-
-            conn.prepareStatement("UPDATE refresh_tokens SET is_revoked = TRUE WHERE id = ?").use { ps ->
-                ps.setString(1, foundId)
-                ps.executeUpdate()
-            }
-            conn.prepareStatement("UPDATE devices SET last_seen_epoch_ms = ? WHERE id = ? AND is_revoked = FALSE").use { ps ->
-                ps.setLong(1, now); ps.setString(2, foundDeviceId)
-                if (ps.executeUpdate() == 0) throw AuthException("Device has been revoked")
-            }
-            foundUserId
         }
 
+        // Persist replay revocation outside the rolled-back transaction so all active tokens on the device stay revoked
+        val targetDevice = replayTargetDevice
+        if (targetDevice != null) {
+            db.withConnection { conn ->
+                conn.prepareStatement("UPDATE refresh_tokens SET is_revoked = TRUE WHERE device_id = ?").use { ps ->
+                    ps.setString(1, targetDevice)
+                    ps.executeUpdate()
+                }
+            }
+        }
+
+        val userId = result.getOrElse { throw it }
         return issueTokenPair(userId, deviceId, now)
     }
 
@@ -185,6 +282,7 @@ class AuthService(
             .withSubject(userId)
             .withClaim("deviceId", deviceId)
             .withIssuedAt(Date(now))
+            .withNotBefore(Date(now - 5_000L))
             .withExpiresAt(Date(now + accessTokenTtlMs))
             .sign(Algorithm.HMAC256(config.jwtSecret))
 
@@ -213,8 +311,27 @@ class AuthService(
         )
     }
 
-    private fun pbkdf2Hex(password: String, salt: String): String {
-        val spec = PBEKeySpec(password.toCharArray(), salt.encodeToByteArray(), 120_000, 256)
+    internal fun verifyPasswordRecord(password: String, salt: String, storedHash: String): Pair<Boolean, Boolean> {
+        return if (storedHash.startsWith(HASH_PREFIX)) {
+            val remainder = storedHash.removePrefix(HASH_PREFIX)
+            val sep = remainder.indexOf('$')
+            val iterations = if (sep > 0) remainder.substring(0, sep).toIntOrNull() ?: CURRENT_PBKDF2_ITERATIONS else CURRENT_PBKDF2_ITERATIONS
+            val expectedHex = if (sep > 0) remainder.substring(sep + 1) else remainder
+            val actualHex = pbkdf2Hex(password, salt, iterations)
+            val valid = MessageDigest.isEqual(actualHex.encodeToByteArray(), expectedHex.encodeToByteArray())
+            valid to (valid && iterations < CURRENT_PBKDF2_ITERATIONS)
+        } else {
+            val actualHex = pbkdf2Hex(password, salt, LEGACY_PBKDF2_ITERATIONS)
+            val valid = MessageDigest.isEqual(actualHex.encodeToByteArray(), storedHash.encodeToByteArray())
+            valid to valid // Upgrade legacy hash on successful verification
+        }
+    }
+
+    private fun encodePasswordHash(password: String, salt: String, iterations: Int): String =
+        "$HASH_PREFIX$iterations$${pbkdf2Hex(password, salt, iterations)}"
+
+    private fun pbkdf2Hex(password: String, salt: String, iterations: Int): String {
+        val spec = PBEKeySpec(password.toCharArray(), salt.encodeToByteArray(), iterations, 256)
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
         return factory.generateSecret(spec).encoded.joinToString("") { "%02x".format(it) }
     }

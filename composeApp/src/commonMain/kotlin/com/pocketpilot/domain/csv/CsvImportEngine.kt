@@ -82,7 +82,33 @@ data class CsvImportResult(
 
 object CsvImportEngine {
 
+    const val MAX_CSV_CHARS: Int = 2 * 1024 * 1024
+    const val MAX_CSV_ROWS: Int = 10_000
+
+    /**
+     * Neutralizes spreadsheet formula injection (=, +, -, @, tab, CR) and quotes RFC-4180 CSV cells.
+     */
+    fun sanitizeCsvCell(raw: String): String {
+        val trimmedStart = raw.trimStart()
+        val safe = if (trimmedStart.startsWith("=") ||
+            trimmedStart.startsWith("+") ||
+            trimmedStart.startsWith("-") ||
+            trimmedStart.startsWith("@") ||
+            raw.startsWith("\t") ||
+            raw.startsWith("\r")
+        ) {
+            "'$raw"
+        } else {
+            raw
+        }
+        val escaped = safe.replace("\"", "\"\"")
+        return "\"$escaped\""
+    }
+
     fun parseRawCsv(rawText: String): List<List<String>> {
+        require(rawText.length <= MAX_CSV_CHARS) {
+            "CSV file exceeds maximum allowed size (${MAX_CSV_CHARS / (1024 * 1024)} MiB)."
+        }
         val normalized = rawText.replace("\r\n", "\n").replace("\r", "\n")
         val rows = mutableListOf<List<String>>()
         val currentRow = mutableListOf<String>()
@@ -114,6 +140,9 @@ object CsvImportEngine {
                     currentRow.add(currentField.toString().trim())
                     currentField.clear()
                     if (currentRow.any { it.isNotEmpty() }) {
+                        require(rows.size < MAX_CSV_ROWS) {
+                            "CSV exceeds maximum allowed row count ($MAX_CSV_ROWS rows)."
+                        }
                         rows.add(currentRow.toList())
                     }
                     currentRow.clear()

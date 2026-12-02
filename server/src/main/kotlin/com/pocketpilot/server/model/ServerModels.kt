@@ -25,6 +25,18 @@ data class RefreshRequest(
 )
 
 @Serializable
+data class ChangePasswordRequest(
+    val currentPassword: String,
+    val newPassword: String,
+)
+
+@Serializable
+data class DeleteAccountRequest(
+    val password: String,
+    val confirmation: String,
+)
+
+@Serializable
 data class AuthResponse(
     val userId: String,
     val deviceId: String,
@@ -111,4 +123,15 @@ data class AiExplainResponse(
 data class BackupMetadataRequest(
     val schemaVersion: Long,
     val payloadSha256Hex: String,
+)
+
+@Serializable
+data class UpdateMetadataDto(
+    val latestVersion: String,
+    val minimumSupportedVersion: String,
+    val versionCode: Int,
+    val releaseNotes: String,
+    val releaseDate: String,
+    val severity: String, // OPTIONAL, RECOMMENDED, REQUIRED
+    val storeUrl: String,
 )
