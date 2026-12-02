@@ -1,0 +1,2 @@
+-- Migration v1 -> v2: composite index for kind + occurred_at queries
+CREATE INDEX IF NOT EXISTS idx_tx_kind_occurred ON TransactionRecord(kind, occurred_at_epoch_ms DESC);

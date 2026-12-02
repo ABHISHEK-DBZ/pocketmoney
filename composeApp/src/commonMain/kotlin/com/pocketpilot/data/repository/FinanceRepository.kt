@@ -1,0 +1,890 @@
+package com.pocketpilot.data.repository
+
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToList
+import com.pocketpilot.core.money.CurrencyCode
+import com.pocketpilot.core.money.Money
+import com.pocketpilot.core.money.sumOrZero
+import com.pocketpilot.data.db.PocketPilotDatabase
+import com.pocketpilot.domain.budget.BudgetDefinition
+import com.pocketpilot.domain.budget.BudgetPeriod
+import com.pocketpilot.domain.model.AccountSummary
+import com.pocketpilot.domain.model.AccountType
+import com.pocketpilot.domain.model.Category
+import com.pocketpilot.domain.model.FinancialAccount
+import com.pocketpilot.domain.model.TransactionFilter
+import com.pocketpilot.domain.model.TransactionItem
+import com.pocketpilot.domain.model.TransactionKind
+import com.pocketpilot.domain.model.TransactionSort
+import com.pocketpilot.domain.model.TransferRecord
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.datetime.Clock
+
+interface FinanceRepository {
+    fun observeAccounts(includeArchived: Boolean = false): Flow<List<FinancialAccount>>
+    fun observeAccountSummary(currency: CurrencyCode): Flow<AccountSummary>
+    fun observeCategories(): Flow<List<Category>>
+    fun observeTransactions(
+        filter: TransactionFilter = TransactionFilter(),
+        sort: TransactionSort = TransactionSort.NEWEST_FIRST,
+    ): Flow<List<TransactionItem>>
+    fun observeTransfers(): Flow<List<TransferRecord>>
+    fun observeBudgets(): Flow<List<BudgetDefinition>>
+
+    suspend fun createBudget(
+        name: String,
+        categoryId: String?,
+        period: BudgetPeriod,
+        limit: Money,
+        rolloverEnabled: Boolean,
+    ): BudgetDefinition
+
+    suspend fun updateBudget(
+        budgetId: String,
+        name: String,
+        categoryId: String?,
+        period: BudgetPeriod,
+        limit: Money,
+        rolloverEnabled: Boolean,
+    )
+
+    suspend fun deleteBudget(budgetId: String)
+
+    suspend fun seedStarterDataIfEmpty()
+
+    suspend fun createAccount(
+        name: String,
+        type: AccountType,
+        openingBalance: Money,
+        creditLimit: Money? = null,
+    ): FinancialAccount
+
+    suspend fun updateAccount(
+        accountId: String,
+        name: String,
+        type: AccountType,
+        creditLimit: Money? = null,
+    )
+
+    suspend fun setAccountArchived(accountId: String, archived: Boolean)
+
+    suspend fun createTransfer(
+        fromAccountId: String,
+        toAccountId: String,
+        amount: Money,
+        note: String = "",
+        occurredAtEpochMs: Long = Clock.System.now().toEpochMilliseconds(),
+    ): TransferRecord
+
+    suspend fun createCustomCategory(
+        name: String,
+        kind: TransactionKind,
+        colorHex: Long = 0xFF38BDF8,
+    ): Category
+
+    suspend fun addTransaction(
+        accountId: String,
+        categoryId: String,
+        subcategory: String? = null,
+        kind: TransactionKind,
+        amount: Money,
+        title: String,
+        notes: String = "",
+        tags: List<String> = emptyList(),
+        occurredAtEpochMs: Long = Clock.System.now().toEpochMilliseconds(),
+        isRecurring: Boolean = false,
+    ): TransactionItem
+
+    suspend fun updateTransaction(
+        transactionId: String,
+        accountId: String,
+        categoryId: String,
+        subcategory: String? = null,
+        kind: TransactionKind,
+        amount: Money,
+        title: String,
+        notes: String = "",
+        tags: List<String> = emptyList(),
+        occurredAtEpochMs: Long,
+    )
+
+    suspend fun deleteTransaction(transactionId: String)
+
+    suspend fun findPotentialDuplicates(
+        accountId: String,
+        kind: TransactionKind,
+        amount: Money,
+        title: String,
+        occurredAtEpochMs: Long,
+    ): List<TransactionItem>
+
+    fun exportTransactionsCsv(transactions: List<TransactionItem>): String
+}
+
+class SqlDelightFinanceRepository(
+    private val db: PocketPilotDatabase,
+) : FinanceRepository {
+
+    private var idCounter: Long = 0L
+
+    private fun nextId(prefix: String): String {
+        idCounter += 1L
+        return "$prefix-${Clock.System.now().toEpochMilliseconds()}-$idCounter"
+    }
+
+    override fun observeAccounts(includeArchived: Boolean): Flow<List<FinancialAccount>> =
+        db.pocketPilotQueries.selectAllAccounts()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                rows.filter { includeArchived || it.is_archived == 0L }
+                    .map { row ->
+                        val currency = CurrencyCode.fromCode(row.currency_code)
+                        FinancialAccount(
+                            id = row.id,
+                            name = row.name,
+                            type = AccountType.fromString(row.account_type),
+                            currentBalance = Money(row.current_balance_minor, currency),
+                            openingBalance = Money(row.opening_balance_minor, currency),
+                            creditLimit = row.credit_limit_minor?.let { Money(it, currency) },
+                            isArchived = row.is_archived != 0L,
+                            createdAtEpochMs = row.created_at_epoch_ms,
+                            updatedAtEpochMs = row.updated_at_epoch_ms,
+                        )
+                    }
+            }
+
+    override fun observeAccountSummary(currency: CurrencyCode): Flow<AccountSummary> =
+        observeAccounts(includeArchived = false).map { accounts ->
+            val matching = accounts.filter { it.currentBalance.currency == currency }
+            val assets = matching.filter { !it.isLiability }.map { it.currentBalance }.sumOrZero(currency)
+            val liabilities = matching.filter { it.isLiability }.map { it.currentBalance }.sumOrZero(currency)
+            AccountSummary(
+                currency = currency,
+                totalAssets = assets,
+                totalLiabilities = liabilities,
+                availableBalance = assets,
+                netWorth = assets - liabilities,
+            )
+        }
+
+    override fun observeCategories(): Flow<List<Category>> =
+        db.pocketPilotQueries.selectAllCategories()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                rows.map { row ->
+                    Category(
+                        id = row.id,
+                        name = row.name,
+                        parentId = row.parent_id,
+                        kind = TransactionKind.fromString(row.kind),
+                        colorHex = row.color_hex,
+                        isCustom = row.is_custom != 0L,
+                    )
+                }
+            }
+
+    override fun observeTransactions(
+        filter: TransactionFilter,
+        sort: TransactionSort,
+    ): Flow<List<TransactionItem>> =
+        db.pocketPilotQueries.selectAllTransactions()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                val mapped = rows.map { row ->
+                    val currency = CurrencyCode.fromCode(row.currency_code)
+                    TransactionItem(
+                        id = row.id,
+                        accountId = row.account_id,
+                        accountName = row.account_name,
+                        categoryId = row.category_id,
+                        categoryName = row.category_name,
+                        categoryColorHex = row.category_color_hex,
+                        subcategory = row.subcategory,
+                        kind = TransactionKind.fromString(row.kind),
+                        amount = Money(row.amount_minor, currency),
+                        title = row.title,
+                        notes = row.notes,
+                        tags = row.tags_csv.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                        occurredAtEpochMs = row.occurred_at_epoch_ms,
+                        isRecurring = row.recurring_rule_id != null,
+                        duplicateFingerprint = row.duplicate_fingerprint,
+                    )
+                }.filter { item ->
+                    val matchesQuery = filter.query.isBlank() ||
+                        item.title.contains(filter.query, ignoreCase = true) ||
+                        item.categoryName.contains(filter.query, ignoreCase = true) ||
+                        item.notes.contains(filter.query, ignoreCase = true) ||
+                        item.tags.any { it.contains(filter.query, ignoreCase = true) }
+                    val matchesKind = filter.kind == null || item.kind == filter.kind
+                    val matchesAccount = filter.accountId == null || item.accountId == filter.accountId
+                    val matchesCategory = filter.categoryId == null || item.categoryId == filter.categoryId
+                    matchesQuery && matchesKind && matchesAccount && matchesCategory
+                }
+
+                when (sort) {
+                    TransactionSort.NEWEST_FIRST -> mapped.sortedByDescending { it.occurredAtEpochMs }
+                    TransactionSort.OLDEST_FIRST -> mapped.sortedBy { it.occurredAtEpochMs }
+                    TransactionSort.HIGHEST_AMOUNT -> mapped.sortedByDescending { it.amount.minorUnits }
+                    TransactionSort.LOWEST_AMOUNT -> mapped.sortedBy { it.amount.minorUnits }
+                }
+            }
+
+    override fun observeTransfers(): Flow<List<TransferRecord>> =
+        db.pocketPilotQueries.selectAllTransfers()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                rows.map { row ->
+                    val currency = CurrencyCode.fromCode(row.currency_code)
+                    TransferRecord(
+                        id = row.id,
+                        fromAccountId = row.from_account_id,
+                        fromAccountName = row.from_account_name,
+                        toAccountId = row.to_account_id,
+                        toAccountName = row.to_account_name,
+                        amount = Money(row.amount_minor, currency),
+                        note = row.note,
+                        occurredAtEpochMs = row.occurred_at_epoch_ms,
+                    )
+                }
+            }
+
+    override fun observeBudgets(): Flow<List<BudgetDefinition>> =
+        db.pocketPilotQueries.selectAllBudgets()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                rows.map { row ->
+                    val currency = CurrencyCode.fromCode(row.currency_code)
+                    BudgetDefinition(
+                        id = row.id,
+                        name = row.name,
+                        categoryId = row.category_id,
+                        categoryName = row.category_name,
+                        categoryColorHex = row.category_color_hex,
+                        period = BudgetPeriod.fromString(row.period),
+                        baseLimit = Money(row.limit_minor, currency),
+                        rolloverEnabled = row.rollover_enabled != 0L,
+                        createdAtEpochMs = row.created_at_epoch_ms,
+                    )
+                }
+            }
+
+    override suspend fun createBudget(
+        name: String,
+        categoryId: String?,
+        period: BudgetPeriod,
+        limit: Money,
+        rolloverEnabled: Boolean,
+    ): BudgetDefinition {
+        val cleanName = name.trim()
+        require(cleanName.isNotEmpty()) { "Budget name cannot be empty" }
+        require(limit.isPositive) { "Budget limit must be positive" }
+        val now = Clock.System.now().toEpochMilliseconds()
+        val id = nextId("bdg")
+        db.pocketPilotQueries.insertBudget(
+            id = id,
+            category_id = categoryId,
+            name = cleanName,
+            period = period.name,
+            limit_minor = limit.minorUnits,
+            currency_code = limit.currency.code,
+            rollover_enabled = if (rolloverEnabled) 1L else 0L,
+            created_at_epoch_ms = now,
+        )
+        val cat = categoryId?.let { db.pocketPilotQueries.selectCategoryById(it).executeAsOneOrNull() }
+        return BudgetDefinition(
+            id = id,
+            name = cleanName,
+            categoryId = categoryId,
+            categoryName = cat?.name,
+            categoryColorHex = cat?.color_hex,
+            period = period,
+            baseLimit = limit,
+            rolloverEnabled = rolloverEnabled,
+            createdAtEpochMs = now,
+        )
+    }
+
+    override suspend fun updateBudget(
+        budgetId: String,
+        name: String,
+        categoryId: String?,
+        period: BudgetPeriod,
+        limit: Money,
+        rolloverEnabled: Boolean,
+    ) {
+        val cleanName = name.trim()
+        require(cleanName.isNotEmpty()) { "Budget name cannot be empty" }
+        require(limit.isPositive) { "Budget limit must be positive" }
+        db.pocketPilotQueries.updateBudget(
+            category_id = categoryId,
+            name = cleanName,
+            period = period.name,
+            limit_minor = limit.minorUnits,
+            currency_code = limit.currency.code,
+            rollover_enabled = if (rolloverEnabled) 1L else 0L,
+            id = budgetId,
+        )
+    }
+
+    override suspend fun deleteBudget(budgetId: String) {
+        db.pocketPilotQueries.deleteBudgetById(budgetId)
+    }
+
+    override suspend fun seedStarterDataIfEmpty() {
+        val existingCategories = db.pocketPilotQueries.selectAllCategories().executeAsList()
+        if (existingCategories.isEmpty()) {
+            val defaults = listOf(
+                Category("cat-salary", "Salary & Retainers", null, TransactionKind.INCOME, 0xFF34D399, false),
+                Category("cat-freelance", "Freelance Income", null, TransactionKind.INCOME, 0xFF10B981, false),
+                Category("cat-housing", "Housing & Rent", null, TransactionKind.EXPENSE, 0xFF38BDF8, false),
+                Category("cat-food", "Food & Dining", null, TransactionKind.EXPENSE, 0xFF10B981, false),
+                Category("cat-transport", "Transport", null, TransactionKind.EXPENSE, 0xFFFBBF24, false),
+                Category("cat-subs", "Subscriptions", null, TransactionKind.EXPENSE, 0xFFA78BFA, false),
+                Category("cat-utilities", "Utilities", null, TransactionKind.EXPENSE, 0xFFFB7185, false),
+            )
+            defaults.forEach { cat ->
+                db.pocketPilotQueries.insertCategory(
+                    id = cat.id,
+                    name = cat.name,
+                    parent_id = cat.parentId,
+                    kind = cat.kind.name,
+                    color_hex = cat.colorHex,
+                    is_custom = 0L,
+                )
+            }
+        }
+
+        val existingAccounts = db.pocketPilotQueries.selectAllAccounts().executeAsList()
+        if (existingAccounts.isEmpty()) {
+            val now = Clock.System.now().toEpochMilliseconds()
+            val dayMs = 86_400_000L
+            val currency = CurrencyCode.INR
+
+            val savings = createAccount(
+                name = "Primary Savings",
+                type = AccountType.SAVINGS,
+                openingBalance = Money.ofMajor(1_25_000, currency),
+            )
+            val wallet = createAccount(
+                name = "UPI Wallet",
+                type = AccountType.WALLET,
+                openingBalance = Money.ofMajor(12_800, currency),
+            )
+            val credit = createAccount(
+                name = "Titanium Credit Card",
+                type = AccountType.CREDIT,
+                openingBalance = Money.ofMajor(8_400, currency),
+                creditLimit = Money.ofMajor(1_00_000, currency),
+            )
+
+            addTransaction(
+                accountId = savings.id,
+                categoryId = "cat-freelance",
+                kind = TransactionKind.INCOME,
+                amount = Money.ofMajor(32_000, currency),
+                title = "Client UI Retainer",
+                notes = "Milestone 1 payout",
+                tags = listOf("freelance", "design"),
+                occurredAtEpochMs = now - dayMs / 2,
+            )
+            addTransaction(
+                accountId = savings.id,
+                categoryId = "cat-salary",
+                kind = TransactionKind.INCOME,
+                amount = Money.ofMajor(60_000, currency),
+                title = "Monthly Stipend",
+                occurredAtEpochMs = now - 5 * dayMs,
+            )
+            addTransaction(
+                accountId = savings.id,
+                categoryId = "cat-housing",
+                kind = TransactionKind.EXPENSE,
+                amount = Money.ofMajor(18_500, currency),
+                title = "Apartment Rent",
+                occurredAtEpochMs = now - 4 * dayMs,
+            )
+            addTransaction(
+                accountId = wallet.id,
+                categoryId = "cat-food",
+                kind = TransactionKind.EXPENSE,
+                amount = Money.parse("1840.50", currency),
+                title = "FreshMart Groceries",
+                tags = listOf("groceries"),
+                occurredAtEpochMs = now - dayMs,
+            )
+            addTransaction(
+                accountId = wallet.id,
+                categoryId = "cat-transport",
+                kind = TransactionKind.EXPENSE,
+                amount = Money.ofMajor(800, currency),
+                title = "Metro Smart Card Top-Up",
+                occurredAtEpochMs = now - 2 * dayMs,
+            )
+            addTransaction(
+                accountId = credit.id,
+                categoryId = "cat-subs",
+                kind = TransactionKind.EXPENSE,
+                amount = Money.ofMajor(1_450, currency),
+                title = "Cloud Hosting & Domain",
+                occurredAtEpochMs = now - 3 * dayMs,
+            )
+
+            createBudget(
+                name = "Food & Dining",
+                categoryId = "cat-food",
+                period = BudgetPeriod.MONTHLY,
+                limit = Money.ofMajor(12_000, currency),
+                rolloverEnabled = true,
+            )
+            createBudget(
+                name = "Transport",
+                categoryId = "cat-transport",
+                period = BudgetPeriod.WEEKLY,
+                limit = Money.ofMajor(950, currency),
+                rolloverEnabled = false,
+            )
+            createBudget(
+                name = "Subscriptions",
+                categoryId = "cat-subs",
+                period = BudgetPeriod.MONTHLY,
+                limit = Money.ofMajor(1_600, currency),
+                rolloverEnabled = false,
+            )
+        }
+    }
+
+    override suspend fun createAccount(
+        name: String,
+        type: AccountType,
+        openingBalance: Money,
+        creditLimit: Money?,
+    ): FinancialAccount {
+        val cleanName = name.trim()
+        require(cleanName.isNotEmpty()) { "Account name cannot be empty" }
+        require(!openingBalance.isNegative) { "Opening balance cannot be negative" }
+        if (creditLimit != null) {
+            require(creditLimit.currency == openingBalance.currency) {
+                "Credit limit currency must match account currency"
+            }
+        }
+
+        val now = Clock.System.now().toEpochMilliseconds()
+        val id = nextId("acc")
+        db.pocketPilotQueries.insertAccount(
+            id = id,
+            name = cleanName,
+            account_type = type.name,
+            currency_code = openingBalance.currency.code,
+            opening_balance_minor = openingBalance.minorUnits,
+            current_balance_minor = openingBalance.minorUnits,
+            credit_limit_minor = creditLimit?.minorUnits,
+            is_archived = 0L,
+            created_at_epoch_ms = now,
+            updated_at_epoch_ms = now,
+        )
+        return FinancialAccount(
+            id = id,
+            name = cleanName,
+            type = type,
+            currentBalance = openingBalance,
+            openingBalance = openingBalance,
+            creditLimit = creditLimit,
+            isArchived = false,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+        )
+    }
+
+    override suspend fun updateAccount(
+        accountId: String,
+        name: String,
+        type: AccountType,
+        creditLimit: Money?,
+    ) {
+        val cleanName = name.trim()
+        require(cleanName.isNotEmpty()) { "Account name cannot be empty" }
+        val now = Clock.System.now().toEpochMilliseconds()
+        db.pocketPilotQueries.updateAccountMetadata(
+            name = cleanName,
+            account_type = type.name,
+            credit_limit_minor = creditLimit?.minorUnits,
+            updated_at_epoch_ms = now,
+            id = accountId,
+        )
+    }
+
+    override suspend fun setAccountArchived(accountId: String, archived: Boolean) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        db.pocketPilotQueries.setAccountArchived(
+            is_archived = if (archived) 1L else 0L,
+            updated_at_epoch_ms = now,
+            id = accountId,
+        )
+    }
+
+    override suspend fun createTransfer(
+        fromAccountId: String,
+        toAccountId: String,
+        amount: Money,
+        note: String,
+        occurredAtEpochMs: Long,
+    ): TransferRecord {
+        require(fromAccountId != toAccountId) { "Source and destination accounts must be different" }
+        require(amount.isPositive) { "Transfer amount must be positive" }
+
+        val now = Clock.System.now().toEpochMilliseconds()
+        val id = nextId("trf")
+
+        lateinit var fromName: String
+        lateinit var toName: String
+
+        db.transaction {
+            val fromRow = db.pocketPilotQueries.selectAccountById(fromAccountId).executeAsOneOrNull()
+                ?: throw IllegalArgumentException("Source account not found")
+            val toRow = db.pocketPilotQueries.selectAccountById(toAccountId).executeAsOneOrNull()
+                ?: throw IllegalArgumentException("Destination account not found")
+
+            require(fromRow.is_archived == 0L && toRow.is_archived == 0L) {
+                "Cannot transfer using archived accounts"
+            }
+
+            val fromCurrency = CurrencyCode.fromCode(fromRow.currency_code)
+            val toCurrency = CurrencyCode.fromCode(toRow.currency_code)
+            require(fromCurrency == amount.currency && toCurrency == amount.currency) {
+                "Transfer currency must match both accounts"
+            }
+
+            val fromType = AccountType.fromString(fromRow.account_type)
+            val toType = AccountType.fromString(toRow.account_type)
+
+            // Asset accounts decrease when sending and increase when receiving.
+            // Credit liability accounts increase balance owed when sending (cash advance)
+            // and decrease balance owed when receiving (bill payment).
+            val newFromBalance = if (fromType.isLiability) {
+                fromRow.current_balance_minor + amount.minorUnits
+            } else {
+                fromRow.current_balance_minor - amount.minorUnits
+            }
+            val newToBalance = if (toType.isLiability) {
+                toRow.current_balance_minor - amount.minorUnits
+            } else {
+                toRow.current_balance_minor + amount.minorUnits
+            }
+
+            db.pocketPilotQueries.updateAccountBalance(newFromBalance, now, fromAccountId)
+            db.pocketPilotQueries.updateAccountBalance(newToBalance, now, toAccountId)
+            db.pocketPilotQueries.insertTransfer(
+                id = id,
+                from_account_id = fromAccountId,
+                to_account_id = toAccountId,
+                amount_minor = amount.minorUnits,
+                currency_code = amount.currency.code,
+                note = note.trim(),
+                occurred_at_epoch_ms = occurredAtEpochMs,
+                created_at_epoch_ms = now,
+            )
+
+            fromName = fromRow.name
+            toName = toRow.name
+        }
+
+        return TransferRecord(
+            id = id,
+            fromAccountId = fromAccountId,
+            fromAccountName = fromName,
+            toAccountId = toAccountId,
+            toAccountName = toName,
+            amount = amount,
+            note = note.trim(),
+            occurredAtEpochMs = occurredAtEpochMs,
+        )
+    }
+
+    override suspend fun createCustomCategory(
+        name: String,
+        kind: TransactionKind,
+        colorHex: Long,
+    ): Category {
+        val cleanName = name.trim()
+        require(cleanName.isNotEmpty()) { "Category name cannot be empty" }
+        val id = nextId("cat")
+        db.pocketPilotQueries.insertCategory(
+            id = id,
+            name = cleanName,
+            parent_id = null,
+            kind = kind.name,
+            color_hex = colorHex,
+            is_custom = 1L,
+        )
+        return Category(
+            id = id,
+            name = cleanName,
+            parentId = null,
+            kind = kind,
+            colorHex = colorHex,
+            isCustom = true,
+        )
+    }
+
+    override suspend fun addTransaction(
+        accountId: String,
+        categoryId: String,
+        subcategory: String?,
+        kind: TransactionKind,
+        amount: Money,
+        title: String,
+        notes: String,
+        tags: List<String>,
+        occurredAtEpochMs: Long,
+        isRecurring: Boolean,
+    ): TransactionItem {
+        require(amount.isPositive) { "Transaction amount must be positive" }
+        val cleanTitle = title.trim()
+        require(cleanTitle.isNotEmpty()) { "Transaction title cannot be empty" }
+
+        val now = Clock.System.now().toEpochMilliseconds()
+        val id = nextId("tx")
+        val fingerprint = computeFingerprint(accountId, kind, amount, cleanTitle, occurredAtEpochMs)
+        val tagsCsv = tags.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(",")
+
+        lateinit var accountName: String
+        lateinit var categoryName: String
+        var categoryColor = 0xFF10B981L
+
+        db.transaction {
+            val accRow = db.pocketPilotQueries.selectAccountById(accountId).executeAsOneOrNull()
+                ?: throw IllegalArgumentException("Account not found")
+            val catRow = db.pocketPilotQueries.selectCategoryById(categoryId).executeAsOneOrNull()
+                ?: throw IllegalArgumentException("Category not found")
+
+            val accCurrency = CurrencyCode.fromCode(accRow.currency_code)
+            require(accCurrency == amount.currency) {
+                "Transaction currency (${amount.currency.code}) must match account currency (${accCurrency.code})"
+            }
+
+            val accType = AccountType.fromString(accRow.account_type)
+            val delta = balanceDelta(accType, kind, amount.minorUnits)
+            db.pocketPilotQueries.updateAccountBalance(
+                current_balance_minor = accRow.current_balance_minor + delta,
+                updated_at_epoch_ms = now,
+                id = accountId,
+            )
+
+            db.pocketPilotQueries.insertTransaction(
+                id = id,
+                account_id = accountId,
+                category_id = categoryId,
+                subcategory = subcategory?.trim()?.takeIf { it.isNotEmpty() },
+                kind = kind.name,
+                amount_minor = amount.minorUnits,
+                currency_code = amount.currency.code,
+                title = cleanTitle,
+                notes = notes.trim(),
+                tags_csv = tagsCsv,
+                occurred_at_epoch_ms = occurredAtEpochMs,
+                recurring_rule_id = null,
+                receipt_id = null,
+                duplicate_fingerprint = fingerprint,
+                created_at_epoch_ms = now,
+                updated_at_epoch_ms = now,
+            )
+
+            accountName = accRow.name
+            categoryName = catRow.name
+            categoryColor = catRow.color_hex
+        }
+
+        return TransactionItem(
+            id = id,
+            accountId = accountId,
+            accountName = accountName,
+            categoryId = categoryId,
+            categoryName = categoryName,
+            categoryColorHex = categoryColor,
+            subcategory = subcategory?.trim()?.takeIf { it.isNotEmpty() },
+            kind = kind,
+            amount = amount,
+            title = cleanTitle,
+            notes = notes.trim(),
+            tags = tags.map { it.trim() }.filter { it.isNotEmpty() },
+            occurredAtEpochMs = occurredAtEpochMs,
+            isRecurring = isRecurring,
+            duplicateFingerprint = fingerprint,
+        )
+    }
+
+    override suspend fun updateTransaction(
+        transactionId: String,
+        accountId: String,
+        categoryId: String,
+        subcategory: String?,
+        kind: TransactionKind,
+        amount: Money,
+        title: String,
+        notes: String,
+        tags: List<String>,
+        occurredAtEpochMs: Long,
+    ) {
+        require(amount.isPositive) { "Transaction amount must be positive" }
+        val cleanTitle = title.trim()
+        require(cleanTitle.isNotEmpty()) { "Transaction title cannot be empty" }
+
+        val now = Clock.System.now().toEpochMilliseconds()
+        val fingerprint = computeFingerprint(accountId, kind, amount, cleanTitle, occurredAtEpochMs)
+        val tagsCsv = tags.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(",")
+
+        db.transaction {
+            val existing = db.pocketPilotQueries.selectTransactionById(transactionId).executeAsOneOrNull()
+                ?: throw IllegalArgumentException("Transaction not found")
+            val oldAcc = db.pocketPilotQueries.selectAccountById(existing.account_id).executeAsOneOrNull()
+                ?: throw IllegalArgumentException("Original account not found")
+
+            val oldType = AccountType.fromString(oldAcc.account_type)
+            val oldKind = TransactionKind.fromString(existing.kind)
+            val revertDelta = -balanceDelta(oldType, oldKind, existing.amount_minor)
+            db.pocketPilotQueries.updateAccountBalance(
+                current_balance_minor = oldAcc.current_balance_minor + revertDelta,
+                updated_at_epoch_ms = now,
+                id = oldAcc.id,
+            )
+
+            val newAcc = db.pocketPilotQueries.selectAccountById(accountId).executeAsOneOrNull()
+                ?: throw IllegalArgumentException("Target account not found")
+            val newCurrency = CurrencyCode.fromCode(newAcc.currency_code)
+            require(newCurrency == amount.currency) {
+                "Transaction currency must match account currency"
+            }
+            val newType = AccountType.fromString(newAcc.account_type)
+            val applyDelta = balanceDelta(newType, kind, amount.minorUnits)
+            db.pocketPilotQueries.updateAccountBalance(
+                current_balance_minor = newAcc.current_balance_minor + applyDelta,
+                updated_at_epoch_ms = now,
+                id = newAcc.id,
+            )
+
+            db.pocketPilotQueries.updateTransaction(
+                account_id = accountId,
+                category_id = categoryId,
+                subcategory = subcategory?.trim()?.takeIf { it.isNotEmpty() },
+                kind = kind.name,
+                amount_minor = amount.minorUnits,
+                currency_code = amount.currency.code,
+                title = cleanTitle,
+                notes = notes.trim(),
+                tags_csv = tagsCsv,
+                occurred_at_epoch_ms = occurredAtEpochMs,
+                duplicate_fingerprint = fingerprint,
+                updated_at_epoch_ms = now,
+                id = transactionId,
+            )
+        }
+    }
+
+    override suspend fun deleteTransaction(transactionId: String) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        db.transaction {
+            val existing = db.pocketPilotQueries.selectTransactionById(transactionId).executeAsOneOrNull()
+                ?: return@transaction
+            val acc = db.pocketPilotQueries.selectAccountById(existing.account_id).executeAsOneOrNull()
+            if (acc != null) {
+                val accType = AccountType.fromString(acc.account_type)
+                val kind = TransactionKind.fromString(existing.kind)
+                val revertDelta = -balanceDelta(accType, kind, existing.amount_minor)
+                db.pocketPilotQueries.updateAccountBalance(
+                    current_balance_minor = acc.current_balance_minor + revertDelta,
+                    updated_at_epoch_ms = now,
+                    id = acc.id,
+                )
+            }
+            db.pocketPilotQueries.deleteTransactionById(transactionId)
+        }
+    }
+
+    override suspend fun findPotentialDuplicates(
+        accountId: String,
+        kind: TransactionKind,
+        amount: Money,
+        title: String,
+        occurredAtEpochMs: Long,
+    ): List<TransactionItem> {
+        val fp = computeFingerprint(accountId, kind, amount, title.trim(), occurredAtEpochMs)
+        val matches = db.pocketPilotQueries.selectTransactionsByFingerprint(fp).executeAsList()
+        return matches.map { row ->
+            TransactionItem(
+                id = row.id,
+                accountId = row.account_id,
+                accountName = "",
+                categoryId = row.category_id,
+                categoryName = "",
+                categoryColorHex = 0xFF10B981L,
+                subcategory = row.subcategory,
+                kind = TransactionKind.fromString(row.kind),
+                amount = Money(row.amount_minor, CurrencyCode.fromCode(row.currency_code)),
+                title = row.title,
+                notes = row.notes,
+                tags = emptyList(),
+                occurredAtEpochMs = row.occurred_at_epoch_ms,
+                duplicateFingerprint = row.duplicate_fingerprint,
+            )
+        }
+    }
+
+    override fun exportTransactionsCsv(transactions: List<TransactionItem>): String {
+        val header = "id,title,kind,amount,currency,account,category,subcategory,tags,notes,occurred_at_epoch_ms"
+        val rows = transactions.joinToString("\n") { tx ->
+            listOf(
+                tx.id,
+                csvEscape(tx.title),
+                tx.kind.name,
+                tx.amount.minorUnits.toString(),
+                tx.amount.currency.code,
+                csvEscape(tx.accountName),
+                csvEscape(tx.categoryName),
+                csvEscape(tx.subcategory ?: ""),
+                csvEscape(tx.tags.joinToString(";")),
+                csvEscape(tx.notes),
+                tx.occurredAtEpochMs.toString(),
+            ).joinToString(",")
+        }
+        return if (rows.isEmpty()) header else "$header\n$rows"
+    }
+
+    private fun balanceDelta(
+        accountType: AccountType,
+        kind: TransactionKind,
+        amountMinor: Long,
+    ): Long = if (accountType.isLiability) {
+        when (kind) {
+            TransactionKind.EXPENSE -> amountMinor
+            TransactionKind.INCOME -> -amountMinor
+        }
+    } else {
+        when (kind) {
+            TransactionKind.INCOME -> amountMinor
+            TransactionKind.EXPENSE -> -amountMinor
+        }
+    }
+
+    private fun computeFingerprint(
+        accountId: String,
+        kind: TransactionKind,
+        amount: Money,
+        title: String,
+        occurredAtEpochMs: Long,
+    ): String {
+        val dayBucket = occurredAtEpochMs / 86_400_000L
+        return "$accountId|${kind.name}|${amount.minorUnits}|${amount.currency.code}|${title.lowercase()}|$dayBucket"
+    }
+
+    private fun csvEscape(raw: String): String {
+        val escaped = raw.replace("\"", "\"\"")
+        return "\"$escaped\""
+    }
+}
