@@ -14,8 +14,8 @@ data class EncryptedPayload(
 
 expect object BackupCrypto {
     fun isSupported(): Boolean
-    fun encrypt(plaintextUtf8: String, passphrase: String): EncryptedPayload
-    fun decrypt(payload: EncryptedPayload, passphrase: String): String
+    fun encrypt(plaintextUtf8: String, passphrase: String, iterations: Int = 310_000): EncryptedPayload
+    fun decrypt(payload: EncryptedPayload, passphrase: String, iterations: Int = 310_000): String
 }
 
 @Serializable
@@ -60,9 +60,10 @@ data class BackupSnapshotPayload(
 
 @Serializable
 data class EncryptedBackupEnvelope(
-    val formatVersion: Int = 1,
+    val formatVersion: Int = 2,
     val schemaVersion: Long,
-    val kdf: String = "PBKDF2WithHmacSHA256-100000",
+    val kdf: String = "PBKDF2WithHmacSHA256",
+    val kdfIterations: Int = 310_000,
     val cipher: String = "AES-256-GCM",
     val saltBase64: String,
     val ivBase64: String,
@@ -132,10 +133,13 @@ object EncryptedBackupEngine {
         )
         val plaintext = json.encodeToString(snapshot)
         val sha256 = PinHasher.sha256Hex(plaintext)
-        val encrypted = BackupCrypto.encrypt(plaintext, passphrase)
+        val iterations = 310_000
+        val encrypted = BackupCrypto.encrypt(plaintext, passphrase, iterations)
 
         val envelope = EncryptedBackupEnvelope(
+            formatVersion = 2,
             schemaVersion = snapshot.schemaVersion,
+            kdfIterations = iterations,
             saltBase64 = encrypted.saltBase64,
             ivBase64 = encrypted.ivBase64,
             ciphertextBase64 = encrypted.ciphertextBase64,
@@ -160,6 +164,7 @@ object EncryptedBackupEngine {
             "Backup schema v${envelope.schemaVersion} is newer than app schema v${PocketPilotDatabase.Schema.version}."
         }
 
+        val iterations = if (envelope.formatVersion <= 1) 100_000 else envelope.kdfIterations.coerceAtLeast(100_000)
         val plaintext = runCatching {
             BackupCrypto.decrypt(
                 EncryptedPayload(
@@ -168,6 +173,7 @@ object EncryptedBackupEngine {
                     ciphertextBase64 = envelope.ciphertextBase64,
                 ),
                 passphrase,
+                iterations,
             )
         }.getOrElse {
             throw IllegalArgumentException("Wrong passphrase or corrupted encrypted backup.")

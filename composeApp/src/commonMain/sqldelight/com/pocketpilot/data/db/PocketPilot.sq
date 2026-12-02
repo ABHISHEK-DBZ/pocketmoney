@@ -625,3 +625,15 @@ deleteAllAIConsent:
 DELETE FROM AIConsent;
 deleteSecuritySettings:
 DELETE FROM SecuritySettings;
+
+-- BankConnection Queries
+selectAllBankConnections:
+SELECT * FROM BankConnection ORDER BY provider_name ASC;
+
+upsertBankConnection:
+INSERT OR REPLACE INTO BankConnection(
+    id, provider_name, connection_type, consent_state, last_synced_epoch_ms, sync_status
+) VALUES (?, ?, ?, ?, ?, ?);
+
+deleteBankConnectionById:
+DELETE FROM BankConnection WHERE id = ?;

@@ -3,6 +3,7 @@ package com.pocketpilot.feature.navigation
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -30,6 +31,7 @@ enum class PocketPilotDestination(
     ANALYTICS("Analytics", Icons.Outlined.BarChart, isPrimaryBottomNav = true, plannedPhase = 4),
 
     ACCOUNTS("Accounts", Icons.Outlined.AccountBalance, isPrimaryBottomNav = false, plannedPhase = 2),
+    BANK_CONNECTIONS("Bank Links", Icons.Outlined.AccountBalanceWallet, isPrimaryBottomNav = false, plannedPhase = 8),
     CSV_IMPORT("CSV Import", Icons.Outlined.UploadFile, isPrimaryBottomNav = false, plannedPhase = 3),
     SAVINGS_GOALS("Savings Goals", Icons.Outlined.Savings, isPrimaryBottomNav = false, plannedPhase = 4),
     WELLNESS("Wellness", Icons.Outlined.FavoriteBorder, isPrimaryBottomNav = false, plannedPhase = 4),

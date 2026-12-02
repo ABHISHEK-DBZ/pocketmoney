@@ -80,4 +80,23 @@ class SecurityAndBackupTest {
         assertFalse(repo.observeAIConsent().first().cloudAiEnabled)
         assertFalse(repo.observeAIConsent().first().syncConsentEnabled)
     }
+
+    @Test
+    fun pinLockoutTrackerEnforcesProgressiveDelays() {
+        val tracker = PinLockoutTracker()
+        assertFalse(tracker.isLockedOut(1_000L))
+
+        tracker.recordFailure(1_000L)
+        tracker.recordFailure(2_000L)
+        assertFalse(tracker.isLockedOut(2_000L))
+
+        // 3rd failure triggers 15s lockout
+        tracker.recordFailure(3_000L)
+        assertTrue(tracker.isLockedOut(3_500L))
+        assertEquals(15L, tracker.remainingLockoutSeconds(3_000L))
+        assertFalse(tracker.isLockedOut(20_000L))
+
+        tracker.reset()
+        assertEquals(0, tracker.failedAttempts)
+    }
 }

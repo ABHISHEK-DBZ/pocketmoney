@@ -77,6 +77,7 @@ import com.pocketpilot.domain.model.AccountSummary
 import com.pocketpilot.domain.model.TransactionFilter
 import com.pocketpilot.domain.model.TransactionSort
 import com.pocketpilot.domain.security.PinHasher
+import com.pocketpilot.domain.security.PinLockoutTracker
 import com.pocketpilot.domain.simulator.SimulatorBaseline
 import com.pocketpilot.domain.sync.SyncConflictItem
 import com.pocketpilot.domain.sync.SyncOperationItem
@@ -85,6 +86,7 @@ import com.pocketpilot.domain.wellness.WellnessReport
 import com.pocketpilot.feature.accounts.AccountsScreen
 import com.pocketpilot.feature.ai.AiAssistantScreen
 import com.pocketpilot.feature.analytics.AnalyticsScreen
+import com.pocketpilot.feature.bank.BankConnectionsScreen
 import com.pocketpilot.feature.bills.BillsSubscriptionsScreen
 import com.pocketpilot.feature.budgets.BudgetsScreen
 import com.pocketpilot.feature.csvimport.CsvImportScreen
@@ -236,6 +238,7 @@ fun PocketPilotApp() {
                 }
                 var pinInput by remember { mutableStateOf("") }
                 var pinError by remember { mutableStateOf<String?>(null) }
+                val lockoutTracker = remember { PinLockoutTracker() }
                 val readOnlyTools = remember(
                     accountSummary,
                     accounts,
@@ -293,12 +296,19 @@ fun PocketPilotApp() {
                                 com.pocketpilot.core.ui.components.PocketPrimaryButton(
                                     text = "Unlock",
                                     onClick = {
-                                        if (PinHasher.verifyPin(pinInput, securitySettings.pinSalt, securitySettings.pinHash)) {
+                                        val now = Clock.System.now().toEpochMilliseconds()
+                                        if (lockoutTracker.isLockedOut(now)) {
+                                            val secs = lockoutTracker.remainingLockoutSeconds(now)
+                                            pinError = "Too many attempts. Try again in ${secs}s."
+                                        } else if (PinHasher.verifyPin(pinInput, securitySettings.pinSalt, securitySettings.pinHash)) {
+                                            lockoutTracker.reset()
                                             isAppLocked = false
                                             pinInput = ""
                                             pinError = null
                                         } else {
-                                            pinError = "Incorrect PIN"
+                                            lockoutTracker.recordFailure(now)
+                                            val secs = lockoutTracker.remainingLockoutSeconds(now)
+                                            pinError = if (secs > 0) "Incorrect PIN. Locked for ${secs}s." else "Incorrect PIN"
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
@@ -730,6 +740,13 @@ private fun DestinationContent(
             syncConflicts = syncConflicts,
             repository = repository,
             onLockNow = onLockNow,
+        )
+
+        PocketPilotDestination.BANK_CONNECTIONS -> BankConnectionsScreen(
+            repository = repository,
+            onOpenManualAccounts = { onNavigate(PocketPilotDestination.ACCOUNTS) },
+            onOpenCsvImport = { onNavigate(PocketPilotDestination.CSV_IMPORT) },
+            isSensitiveHidden = dashboardState.isSensitiveHidden,
         )
 
         else -> Box(

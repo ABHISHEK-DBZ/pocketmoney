@@ -2,13 +2,15 @@ package com.pocketpilot.domain.security
 
 import kotlin.random.Random
 
+expect object PlatformPinKdf {
+    fun deriveHashHex(pin: String, saltHex: String): String
+    fun algorithmLabel(): String
+}
+
 /**
- * Pure Kotlin salted iterative SHA-256 PIN/passphrase hasher with constant-time comparison.
- * Avoids storing plaintext PINs on any platform.
+ * Adaptive salted PIN/passphrase hashing with constant-time verification and progressive lockout.
  */
 object PinHasher {
-
-    private const val ITERATIONS = 10_000
 
     fun generateSaltHex(bytes: Int = 16): String {
         val raw = Random.nextBytes(bytes)
@@ -19,11 +21,7 @@ object PinHasher {
 
     fun hashPin(pin: String, saltHex: String): String {
         require(pin.length >= 4) { "PIN must be at least 4 characters" }
-        var digest = sha256Hex("$saltHex:$pin")
-        repeat(ITERATIONS - 1) {
-            digest = sha256Hex("$saltHex:$digest")
-        }
-        return digest
+        return PlatformPinKdf.deriveHashHex(pin, saltHex)
     }
 
     fun verifyPin(pin: String, saltHex: String, expectedHash: String): Boolean {
@@ -78,14 +76,8 @@ object PinHasher {
             padded[padded.size - 1 - i] = ((bitLen ushr (i * 8)) and 0xFFL).toByte()
         }
 
-        var h0 = 0x6a09e667
-        var h1 = 0xbb67ae85.toInt()
-        var h2 = 0x3c6ef372
-        var h3 = 0xa54ff53a.toInt()
-        var h4 = 0x510e527f
-        var h5 = 0x9b05688c.toInt()
-        var h6 = 0x1f83d9ab
-        var h7 = 0x5be0cd19
+        var h0 = 0x6a09e667; var h1 = 0xbb67ae85.toInt(); var h2 = 0x3c6ef372; var h3 = 0xa54ff53a.toInt()
+        var h4 = 0x510e527f; var h5 = 0x9b05688c.toInt(); var h6 = 0x1f83d9ab; var h7 = 0x5be0cd19
 
         val w = IntArray(64)
         var offset = 0
@@ -99,11 +91,9 @@ object PinHasher {
             }
             for (i in 16 until 64) {
                 val s0 = (w[i - 15] ushr 7 or (w[i - 15] shl 25)) xor
-                    (w[i - 15] ushr 18 or (w[i - 15] shl 14)) xor
-                    (w[i - 15] ushr 3)
+                    (w[i - 15] ushr 18 or (w[i - 15] shl 14)) xor (w[i - 15] ushr 3)
                 val s1 = (w[i - 2] ushr 17 or (w[i - 2] shl 15)) xor
-                    (w[i - 2] ushr 19 or (w[i - 2] shl 13)) xor
-                    (w[i - 2] ushr 10)
+                    (w[i - 2] ushr 19 or (w[i - 2] shl 13)) xor (w[i - 2] ushr 10)
                 w[i] = w[i - 16] + s0 + w[i - 7] + s1
             }
 
@@ -135,5 +125,37 @@ object PinHasher {
             out[i * 4 + 3] = hs[i].toByte()
         }
         return out
+    }
+}
+
+/**
+ * Enforces progressive PIN attempt throttling and lockout.
+ */
+class PinLockoutTracker {
+    var failedAttempts: Int = 0
+        private set
+    private var lockedUntilEpochMs: Long = 0L
+
+    fun isLockedOut(nowEpochMs: Long): Boolean = nowEpochMs < lockedUntilEpochMs
+
+    fun remainingLockoutSeconds(nowEpochMs: Long): Long =
+        ((lockedUntilEpochMs - nowEpochMs + 999L) / 1000L).coerceAtLeast(0L)
+
+    fun recordFailure(nowEpochMs: Long) {
+        failedAttempts++
+        val lockoutMs = when {
+            failedAttempts >= 8 -> 300_000L // 5 min
+            failedAttempts >= 5 -> 60_000L  // 1 min
+            failedAttempts >= 3 -> 15_000L  // 15 sec
+            else -> 0L
+        }
+        if (lockoutMs > 0L) {
+            lockedUntilEpochMs = nowEpochMs + lockoutMs
+        }
+    }
+
+    fun reset() {
+        failedAttempts = 0
+        lockedUntilEpochMs = 0L
     }
 }
