@@ -1,15 +1,36 @@
-# PocketPilot AI — Architecture Overview
+# PocketPilot AI — Technical Architecture
 
-## Multiplatform Targets
-- **Android** (`androidTarget`, JVM 17, `minSdk = 26`, `compileSdk = 35`)
-- **Desktop** (`jvm("desktop")`)
-- **Web** (`wasmJs` browser executable)
-- **iOS** (`iosX64`, `iosArm64`, `iosSimulatorArm64` static framework `ComposeApp`; compiled on macOS/Xcode)
+## Overview
+PocketPilot AI uses a Clean Architecture package layout inside `:composeApp` (`commonMain`, `androidMain`, `desktopMain`, `wasmJsMain`, `iosMain`) paired with an optional `:server` JVM module (Ktor Server + PostgreSQL).
 
-## Phase 1 Packages
-- `com.pocketpilot.core.money` — `Money` and `CurrencyCode` exact integer minor-unit arithmetic.
-- `com.pocketpilot.core.ui.theme` — Midnight Navy / Deep Blue / Emerald Green Light & Dark themes, spacing, typography, and shapes.
-- `com.pocketpilot.core.ui.components` — Reusable cards, buttons, text fields, dialogs, empty/loading/error states.
-- `com.pocketpilot.core.ui.charts` — Custom Canvas `CashFlowBarChart`, `ExpenseDonutChart`, and `GoalProgressBar`.
-- `com.pocketpilot.feature.navigation` — Adaptive navigation destinations (Mobile bottom bar + drawer; Desktop/Web collapsible sidebar).
-- `com.pocketpilot.feature.dashboard` — Module A Dashboard (`DashboardViewModel`, `DashboardUiState`, `DashboardScreen`).
+```mermaid
+flowchart LR
+    subgraph Client[":composeApp (KMP + Compose Multiplatform)"]
+        F["feature/* (UI Screens)"]
+        D["domain/* (Engines & Rules)"]
+        I["intelligence/ai/* (Local & Cloud AI)"]
+        R["data/repository (FinanceRepository)"]
+        S["data/db (SQLDelight 2.1.0)"]
+        F --> D
+        F --> I
+        F --> R
+        D --> R
+        I --> R
+        R --> S
+    end
+    subgraph OptionalBackend[":server (Optional Ktor + PostgreSQL)"]
+        Auth["AuthService (JWT + Rotating Refresh)"]
+        Sync["ServerSyncService"]
+        Proxy["AI Proxy (Consent-Gated)"]
+    end
+    R -. "KtorSyncTransport" .-> Sync
+    I -. "KtorCloudAiProvider" .-> Proxy
+```
+
+## Core Packages
+- `com.pocketpilot.core.money` — Exact `Long` minor-unit `Money` and `CurrencyCode`.
+- `com.pocketpilot.core.ui` — Midnight Navy / Deep Blue / Emerald Green theme, components, Canvas charts.
+- `com.pocketpilot.domain.*` — `budget`, `csv`, `goals`, `analytics`, `wellness`, `simulator`, `voice`, `bills`, `notifications`, `sync`, `security`, `bank`.
+- `com.pocketpilot.intelligence.ai` — `LocalAiEngine`, `ReadOnlyFinancialTools`, `HybridAiOrchestrator`, `SensitiveDataRedactor`.
+- `com.pocketpilot.data.*` — `DatabaseFactory`, `FinanceRepository`, `KtorBackendClient`.
+- `com.pocketpilot.feature.*` — `dashboard`, `accounts`, `transactions`, `csvimport`, `budgets`, `goals`, `analytics`, `wellness`, `ai`, `simulator`, `voice`, `bills`, `security`, `bank`, `navigation`.

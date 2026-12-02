@@ -1,17 +1,57 @@
-*.iml
-.gradle
-/local.properties
-/.idea/
-.DS_Store
+# Local configuration
+.env
+.env.*
+!.env.example
+local.properties
+
+# Credentials
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+credentials.json
+service-account*.json
+
+# Financial and personal data
+*.db
+*.sqlite
+*.sqlite3
+*.db-shm
+*.db-wal
+*.backup
+*.bak
+*.dump
+
+# Build outputs
+.gradle/
+**/build/
 /build
 */build
+.kotlin/
+kotlin-js-store/
+server/bin/
 /captures
 .externalNativeBuild
 .cxx
-*.jks
-*.keystore
 *.hprof
-.kotlin/
-kotlin-js-store/
+
+# IDE files
+/.idea/
+*.iml
+.vscode/
+
+# iOS local state
 /iosApp/xcuserdata
 /iosApp/Pods
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Temporary files
+*.log
+*.tmp
+*.temp
