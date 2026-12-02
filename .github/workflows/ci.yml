@@ -1,0 +1,103 @@
+name: PocketPilot AI CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  desktop-and-unit-tests:
+    name: Job A — Desktop & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run Desktop & Common Unit Tests
+        run: ./gradlew :composeApp:desktopTest --max-workers=2
+
+  android:
+    name: Job B — Android Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build Android Debug APK
+        run: ./gradlew :composeApp:assembleDebug --max-workers=2
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketpilot-android-debug-apk
+          path: composeApp/build/outputs/apk/debug/*.apk
+
+  web-wasm:
+    name: Job C — Web Wasm Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build WebAssembly Production Bundle
+        run: ./gradlew :composeApp:wasmJsBrowserProductionWebpack --max-workers=2
+      - name: Upload Web Wasm Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketpilot-web-wasm-dist
+          path: composeApp/build/dist/wasmJs/productionExecutable/
+
+  backend-postgres:
+    name: Job D — Backend & PostgreSQL 16
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: pocketpilot_test
+          POSTGRES_USER: pocketpilot
+          POSTGRES_PASSWORD: pocketpilot_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run PostgreSQL 16 Integration Tests & Server Build
+        env:
+          POSTGRES_REQUIRED: "true"
+          POSTGRES_TEST_URL: jdbc:postgresql://localhost:5432/pocketpilot_test
+          POSTGRES_TEST_USER: pocketpilot
+          POSTGRES_TEST_PASSWORD: pocketpilot_ci_only
+        run: ./gradlew :server:test :server:build --max-workers=2
+
+  ios-framework:
+    name: Job E — iOS Framework Compile
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile iOS Simulator Arm64 Framework
+        run: ./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64 --max-workers=2

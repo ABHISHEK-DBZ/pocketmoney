@@ -36,12 +36,22 @@ import kotlin.test.assertTrue
 class ServerIntegrationTest {
 
     private fun createTestDb(name: String): Pair<ServerConfig, ServerDatabase> {
-        val jdbcUrl = "jdbc:h2:mem:$name;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1"
+        val pgUrl = System.getenv("POSTGRES_TEST_URL")?.takeIf { it.isNotBlank() }
+        val pgRequired = System.getenv("POSTGRES_REQUIRED").equals("true", ignoreCase = true)
+        if (pgRequired && pgUrl == null) {
+            error("POSTGRES_REQUIRED=true but POSTGRES_TEST_URL is not set; refusing to fall back to H2.")
+        }
+
+        val jdbcUrl = pgUrl
+            ?: "jdbc:h2:mem:$name;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1"
+        val dbUser = if (pgUrl != null) (System.getenv("POSTGRES_TEST_USER") ?: "pocketpilot") else "sa"
+        val dbPass = if (pgUrl != null) (System.getenv("POSTGRES_TEST_PASSWORD") ?: "pocketpilot") else ""
+
         val config = ServerConfig(
             port = 8080,
             databaseUrl = jdbcUrl,
-            databaseUser = "sa",
-            databasePassword = "",
+            databaseUser = dbUser,
+            databasePassword = dbPass,
             jwtSecret = "test_only_32_char_secret_key_for_ci_12345",
             jwtIssuer = "pocketpilot-server",
             jwtAudience = "pocketpilot-clients",
@@ -50,10 +60,18 @@ class ServerIntegrationTest {
         )
         val ds = HikariDataSource(HikariConfig().apply {
             this.jdbcUrl = jdbcUrl
-            this.username = "sa"
-            this.password = ""
+            this.username = dbUser
+            this.password = dbPass
         })
         val db = ServerDatabase(ds).apply { migrate() }
+        if (pgUrl != null) {
+            // Clean tables between test methods when sharing a live PostgreSQL instance
+            db.inTransaction { conn ->
+                conn.createStatement().use { stmt ->
+                    stmt.execute("TRUNCATE TABLE ai_audit_metadata, backup_metadata, sync_conflicts, sync_tombstones, sync_operations, sync_entities, consent_records, refresh_tokens, devices, users CASCADE")
+                }
+            }
+        }
         return config to db
     }
 
