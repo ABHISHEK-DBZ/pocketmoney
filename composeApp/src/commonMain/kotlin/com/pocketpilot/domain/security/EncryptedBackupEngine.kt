@@ -1,5 +1,6 @@
 package com.pocketpilot.domain.security
 
+import app.cash.sqldelight.async.coroutines.awaitAsList
 import com.pocketpilot.data.db.PocketPilotDatabase
 import kotlinx.datetime.Clock
 import kotlinx.serialization.Serializable
@@ -92,7 +93,7 @@ object EncryptedBackupEngine {
         }
         require(passphrase.length >= 8) { "Backup passphrase must be at least 8 characters." }
 
-        val accounts = db.pocketPilotQueries.selectAllAccounts().executeAsList().map {
+        val accounts = db.pocketPilotQueries.selectAllAccounts().awaitAsList().map {
             BackupAccountDto(
                 id = it.id,
                 name = it.name,
@@ -106,7 +107,7 @@ object EncryptedBackupEngine {
                 updatedAtEpochMs = it.updated_at_epoch_ms,
             )
         }
-        val transactions = db.pocketPilotQueries.selectAllTransactions().executeAsList().map {
+        val transactions = db.pocketPilotQueries.selectAllTransactions().awaitAsList().map {
             BackupTransactionDto(
                 id = it.id,
                 accountId = it.account_id,

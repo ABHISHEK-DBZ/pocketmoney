@@ -1,5 +1,7 @@
 package com.pocketpilot.domain.sync
 
+import app.cash.sqldelight.async.coroutines.awaitAsList
+import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import com.pocketpilot.data.db.PocketPilotDatabase
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -137,7 +139,7 @@ class SyncCoordinator(
     ) {
         // Prevent recreating an entity that already has a deletion tombstone
         if (operationType == SyncOpType.UPSERT) {
-            val tombstone = db.pocketPilotQueries.selectSyncTombstone(entityType.name, entityId).executeAsOneOrNull()
+            val tombstone = db.pocketPilotQueries.selectSyncTombstone(entityType.name, entityId).awaitAsOneOrNull()
             if (tombstone != null) return
         } else if (operationType == SyncOpType.DELETE) {
             db.pocketPilotQueries.insertSyncTombstone(entityType.name, entityId, nowEpochMs)
@@ -171,7 +173,7 @@ class SyncCoordinator(
             return@withLock SyncBatchResult(0, 0, 0, "Offline — changes remain safely queued locally.")
         }
 
-        val pending = db.pocketPilotQueries.selectPendingSyncOperations(nowEpochMs).executeAsList()
+        val pending = db.pocketPilotQueries.selectPendingSyncOperations(nowEpochMs).awaitAsList()
         var synced = 0
         var conflicts = 0
         var failed = 0
@@ -195,7 +197,7 @@ class SyncCoordinator(
 
             // Guard against recreating deleted entities
             if (op.operationType == SyncOpType.UPSERT) {
-                val tombstone = db.pocketPilotQueries.selectSyncTombstone(op.entityType.name, op.entityId).executeAsOneOrNull()
+                val tombstone = db.pocketPilotQueries.selectSyncTombstone(op.entityType.name, op.entityId).awaitAsOneOrNull()
                 if (tombstone != null) {
                     db.pocketPilotQueries.updateSyncOperationState(
                         status = SyncOpStatus.CANCELLED.name,
@@ -297,7 +299,7 @@ class SyncCoordinator(
         nowEpochMs: Long = Clock.System.now().toEpochMilliseconds(),
     ) {
         require(resolution != ConflictResolution.OPEN) { "Resolution must be KEEP_LOCAL or ACCEPT_REMOTE" }
-        val conflict = db.pocketPilotQueries.selectAllSyncConflicts().executeAsList()
+        val conflict = db.pocketPilotQueries.selectAllSyncConflicts().awaitAsList()
             .firstOrNull { it.id == conflictId } ?: return
 
         db.pocketPilotQueries.resolveSyncConflict(

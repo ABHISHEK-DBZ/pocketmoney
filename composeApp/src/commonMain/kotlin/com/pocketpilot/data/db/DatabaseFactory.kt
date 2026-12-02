@@ -27,8 +27,14 @@ object DatabaseFactory {
             identifier = null,
             sql = "PRAGMA user_version;",
             mapper = { cursor ->
-                val v = if (cursor.next().value) cursor.getLong(0) ?: 0L else 0L
-                QueryResult.Value(v)
+                val nextResult = cursor.next()
+                if (nextResult is QueryResult.AsyncValue) {
+                    QueryResult.AsyncValue {
+                        if (nextResult.await()) cursor.getLong(0) ?: 0L else 0L
+                    }
+                } else {
+                    QueryResult.Value(if (nextResult.value) cursor.getLong(0) ?: 0L else 0L)
+                }
             },
             parameters = 0,
         ).await()

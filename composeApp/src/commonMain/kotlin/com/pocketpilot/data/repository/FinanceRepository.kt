@@ -1,5 +1,7 @@
 package com.pocketpilot.data.repository
 
+import app.cash.sqldelight.async.coroutines.awaitAsList
+import app.cash.sqldelight.async.coroutines.awaitAsOneOrNull
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import com.pocketpilot.core.money.CurrencyCode
@@ -480,7 +482,7 @@ class SqlDelightFinanceRepository(
             rollover_enabled = if (rolloverEnabled) 1L else 0L,
             created_at_epoch_ms = now,
         )
-        val cat = categoryId?.let { db.pocketPilotQueries.selectCategoryById(it).executeAsOneOrNull() }
+        val cat = categoryId?.let { db.pocketPilotQueries.selectCategoryById(it).awaitAsOneOrNull() }
         return BudgetDefinition(
             id = id,
             name = cleanName,
@@ -647,7 +649,7 @@ class SqlDelightFinanceRepository(
     }
 
     override suspend fun setGoalStatus(goalId: String, status: GoalStatus) {
-        val row = db.pocketPilotQueries.selectGoalById(goalId).executeAsOneOrNull() ?: return
+        val row = db.pocketPilotQueries.selectGoalById(goalId).awaitAsOneOrNull() ?: return
         db.pocketPilotQueries.updateGoalSavedAmountAndStatus(
             current_saved_minor = row.current_saved_minor,
             status = status.name,
@@ -669,27 +671,26 @@ class SqlDelightFinanceRepository(
         require(amount.isPositive) { "Contribution amount must be positive" }
         val now = Clock.System.now().toEpochMilliseconds()
         val id = nextId("gcontrib")
-        lateinit var accountName: String
+        val goal = db.pocketPilotQueries.selectGoalById(goalId).awaitAsOneOrNull()
+            ?: throw IllegalArgumentException("Savings goal not found")
+        val account = db.pocketPilotQueries.selectAccountById(accountId).awaitAsOneOrNull()
+            ?: throw IllegalArgumentException("Account not found")
+
+        val goalCurrency = CurrencyCode.fromCode(goal.currency_code)
+        val accCurrency = CurrencyCode.fromCode(account.currency_code)
+        require(goalCurrency == amount.currency && accCurrency == amount.currency) {
+            "Contribution currency (${amount.currency.code}) must match goal (${goalCurrency.code}) and account (${accCurrency.code})"
+        }
+
+        val updatedSaved = goal.current_saved_minor + amount.minorUnits
+        val updatedStatus = if (updatedSaved >= goal.target_minor) {
+            GoalStatus.COMPLETED.name
+        } else {
+            goal.status
+        }
+        val accountName = account.name
 
         db.transaction {
-            val goal = db.pocketPilotQueries.selectGoalById(goalId).executeAsOneOrNull()
-                ?: throw IllegalArgumentException("Savings goal not found")
-            val account = db.pocketPilotQueries.selectAccountById(accountId).executeAsOneOrNull()
-                ?: throw IllegalArgumentException("Account not found")
-
-            val goalCurrency = CurrencyCode.fromCode(goal.currency_code)
-            val accCurrency = CurrencyCode.fromCode(account.currency_code)
-            require(goalCurrency == amount.currency && accCurrency == amount.currency) {
-                "Contribution currency (${amount.currency.code}) must match goal (${goalCurrency.code}) and account (${accCurrency.code})"
-            }
-
-            val updatedSaved = goal.current_saved_minor + amount.minorUnits
-            val updatedStatus = if (updatedSaved >= goal.target_minor) {
-                GoalStatus.COMPLETED.name
-            } else {
-                goal.status
-            }
-
             db.pocketPilotQueries.insertGoalContribution(
                 id = id,
                 goal_id = goalId,
@@ -705,7 +706,6 @@ class SqlDelightFinanceRepository(
                 status = updatedStatus,
                 id = goalId,
             )
-            accountName = account.name
         }
 
         return GoalContribution(
@@ -720,10 +720,10 @@ class SqlDelightFinanceRepository(
     }
 
     override suspend fun removeGoalContribution(contributionId: String) {
+        val contrib = db.pocketPilotQueries.selectContributionById(contributionId).awaitAsOneOrNull()
+            ?: return
+        val goal = db.pocketPilotQueries.selectGoalById(contrib.goal_id).awaitAsOneOrNull()
         db.transaction {
-            val contrib = db.pocketPilotQueries.selectContributionById(contributionId).executeAsOneOrNull()
-                ?: return@transaction
-            val goal = db.pocketPilotQueries.selectGoalById(contrib.goal_id).executeAsOneOrNull()
             if (goal != null) {
                 val updatedSaved = (goal.current_saved_minor - contrib.amount_minor).coerceAtLeast(0L)
                 val updatedStatus = if (goal.status == GoalStatus.COMPLETED.name && updatedSaved < goal.target_minor) {
@@ -761,7 +761,7 @@ class SqlDelightFinanceRepository(
             }
 
     override suspend fun updateAIConsent(cloudAiEnabled: Boolean, redactSensitiveAmounts: Boolean) {
-        val current = db.pocketPilotQueries.selectAIConsent().executeAsOneOrNull()
+        val current = db.pocketPilotQueries.selectAIConsent().awaitAsOneOrNull()
         updateExtendedConsent(
             cloudAiEnabled = cloudAiEnabled,
             redactSensitiveAmounts = redactSensitiveAmounts,
@@ -916,7 +916,7 @@ class SqlDelightFinanceRepository(
             reminder_lead_days = reminderLeadDays.toLong(),
             created_at_epoch_ms = now,
         )
-        val accName = accountId?.let { db.pocketPilotQueries.selectAccountById(it).executeAsOneOrNull()?.name }
+        val accName = accountId?.let { db.pocketPilotQueries.selectAccountById(it).awaitAsOneOrNull()?.name }
         return BillItem(
             id = id,
             title = cleanTitle,
@@ -970,7 +970,7 @@ class SqlDelightFinanceRepository(
     }
 
     override suspend fun setBillArchived(billId: String, archived: Boolean) {
-        val row = db.pocketPilotQueries.selectBillById(billId).executeAsOneOrNull() ?: return
+        val row = db.pocketPilotQueries.selectBillById(billId).awaitAsOneOrNull() ?: return
         db.pocketPilotQueries.updateBill(
             title = row.title,
             bill_type = row.bill_type,
@@ -1000,11 +1000,11 @@ class SqlDelightFinanceRepository(
         note: String,
     ): BillPaymentRecord {
         require(amount.isPositive) { "Payment amount must be positive" }
-        val billRow = db.pocketPilotQueries.selectBillById(billId).executeAsOneOrNull()
+        val billRow = db.pocketPilotQueries.selectBillById(billId).awaitAsOneOrNull()
             ?: throw IllegalArgumentException("Bill not found")
         require(billRow.is_paid == 0L) { "Bill is already marked as paid for this cycle." }
 
-        val existingPayments = db.pocketPilotQueries.selectBillPaymentsForBill(billId).executeAsList()
+        val existingPayments = db.pocketPilotQueries.selectBillPaymentsForBill(billId).awaitAsList()
         val sameDayDuplicate = existingPayments.any {
             it.amount_minor == amount.minorUnits &&
                 (it.paid_at_epoch_ms / 86_400_000L) == (paidAtEpochMs / 86_400_000L)
@@ -1013,14 +1013,14 @@ class SqlDelightFinanceRepository(
 
         val billType = BillType.fromString(billRow.bill_type)
         val frequency = BillFrequency.fromString(billRow.frequency)
-        val payingAcc = db.pocketPilotQueries.selectAccountById(payingAccountId).executeAsOneOrNull()
+        val payingAcc = db.pocketPilotQueries.selectAccountById(payingAccountId).awaitAsOneOrNull()
             ?: throw IllegalArgumentException("Paying account not found")
         require(CurrencyCode.fromCode(payingAcc.currency_code) == amount.currency) {
             "Payment currency must match paying account currency"
         }
 
         val linkedAcc = billRow.account_id?.let {
-            db.pocketPilotQueries.selectAccountById(it).executeAsOneOrNull()
+            db.pocketPilotQueries.selectAccountById(it).awaitAsOneOrNull()
         }
         val isCreditCardSettlement = billType == BillType.CREDIT_CARD_STATEMENT &&
             linkedAcc != null &&
@@ -1166,7 +1166,7 @@ class SqlDelightFinanceRepository(
             reminder_lead_days = reminderLeadDays.toLong(),
             created_at_epoch_ms = now,
         )
-        val catName = categoryId?.let { db.pocketPilotQueries.selectCategoryById(it).executeAsOneOrNull()?.name }
+        val catName = categoryId?.let { db.pocketPilotQueries.selectCategoryById(it).awaitAsOneOrNull()?.name }
         return SubscriptionItem(
             id = id,
             name = cleanName,
@@ -1245,7 +1245,7 @@ class SqlDelightFinanceRepository(
     override suspend fun setAppLockPin(pin: String, timeoutMinutes: Int) {
         val salt = PinHasher.generateSaltHex()
         val hash = PinHasher.hashPin(pin, salt)
-        val existing = db.pocketPilotQueries.selectSecuritySettings().executeAsOneOrNull()
+        val existing = db.pocketPilotQueries.selectSecuritySettings().awaitAsOneOrNull()
         val now = Clock.System.now().toEpochMilliseconds()
         db.pocketPilotQueries.upsertSecuritySettings(
             app_lock_enabled = 1L,
@@ -1259,7 +1259,7 @@ class SqlDelightFinanceRepository(
     }
 
     override suspend fun disableAppLock() {
-        val existing = db.pocketPilotQueries.selectSecuritySettings().executeAsOneOrNull()
+        val existing = db.pocketPilotQueries.selectSecuritySettings().awaitAsOneOrNull()
         val now = Clock.System.now().toEpochMilliseconds()
         db.pocketPilotQueries.upsertSecuritySettings(
             app_lock_enabled = 0L,
@@ -1273,7 +1273,7 @@ class SqlDelightFinanceRepository(
     }
 
     override suspend fun setBiometricEnabled(enabled: Boolean) {
-        val existing = db.pocketPilotQueries.selectSecuritySettings().executeAsOneOrNull()
+        val existing = db.pocketPilotQueries.selectSecuritySettings().awaitAsOneOrNull()
         val now = Clock.System.now().toEpochMilliseconds()
         db.pocketPilotQueries.upsertSecuritySettings(
             app_lock_enabled = existing?.app_lock_enabled ?: 0L,
@@ -1287,7 +1287,7 @@ class SqlDelightFinanceRepository(
     }
 
     override suspend fun setInactivityTimeoutMinutes(minutes: Int) {
-        val existing = db.pocketPilotQueries.selectSecuritySettings().executeAsOneOrNull()
+        val existing = db.pocketPilotQueries.selectSecuritySettings().awaitAsOneOrNull()
         val now = Clock.System.now().toEpochMilliseconds()
         db.pocketPilotQueries.upsertSecuritySettings(
             app_lock_enabled = existing?.app_lock_enabled ?: 0L,
@@ -1347,11 +1347,11 @@ class SqlDelightFinanceRepository(
             }
 
     override suspend fun runSyncNow(): SyncBatchResult {
-        val consent = db.pocketPilotQueries.selectAIConsent().executeAsOneOrNull()
+        val consent = db.pocketPilotQueries.selectAIConsent().awaitAsOneOrNull()
         val syncAllowed = consent?.sync_consent_enabled != 0L && consent != null
         val result = syncCoordinator.processPending(syncConsentEnabled = syncAllowed)
         if (result.syncedCount > 0) {
-            val sec = db.pocketPilotQueries.selectSecuritySettings().executeAsOneOrNull()
+            val sec = db.pocketPilotQueries.selectSecuritySettings().awaitAsOneOrNull()
             val now = Clock.System.now().toEpochMilliseconds()
             db.pocketPilotQueries.upsertSecuritySettings(
                 app_lock_enabled = sec?.app_lock_enabled ?: 0L,
@@ -1381,12 +1381,12 @@ class SqlDelightFinanceRepository(
     }
 
     override suspend fun exportAllDataJson(): String {
-        val accounts = db.pocketPilotQueries.selectAllAccounts().executeAsList().size
-        val transactions = db.pocketPilotQueries.selectAllTransactions().executeAsList().size
-        val budgets = db.pocketPilotQueries.selectAllBudgets().executeAsList().size
-        val goals = db.pocketPilotQueries.selectAllGoals().executeAsList().size
-        val bills = db.pocketPilotQueries.selectAllBills().executeAsList().size
-        val subs = db.pocketPilotQueries.selectAllSubscriptions().executeAsList().size
+        val accounts = db.pocketPilotQueries.selectAllAccounts().awaitAsList().size
+        val transactions = db.pocketPilotQueries.selectAllTransactions().awaitAsList().size
+        val budgets = db.pocketPilotQueries.selectAllBudgets().awaitAsList().size
+        val goals = db.pocketPilotQueries.selectAllGoals().awaitAsList().size
+        val bills = db.pocketPilotQueries.selectAllBills().awaitAsList().size
+        val subs = db.pocketPilotQueries.selectAllSubscriptions().awaitAsList().size
         return """{"schemaVersion":${PocketPilotDatabase.Schema.version},"accounts":$accounts,"transactions":$transactions,"budgets":$budgets,"goals":$goals,"bills":$bills,"subscriptions":$subs}"""
     }
 
@@ -1412,7 +1412,7 @@ class SqlDelightFinanceRepository(
     }
 
     override suspend fun seedStarterDataIfEmpty() {
-        val existingCategories = db.pocketPilotQueries.selectAllCategories().executeAsList()
+        val existingCategories = db.pocketPilotQueries.selectAllCategories().awaitAsList()
         if (existingCategories.isEmpty()) {
             val defaults = listOf(
                 Category("cat-salary", "Salary & Retainers", null, TransactionKind.INCOME, 0xFF34D399, false),
@@ -1435,7 +1435,7 @@ class SqlDelightFinanceRepository(
             }
         }
 
-        val existingAccounts = db.pocketPilotQueries.selectAllAccounts().executeAsList()
+        val existingAccounts = db.pocketPilotQueries.selectAllAccounts().awaitAsList()
         if (existingAccounts.isEmpty()) {
             val now = Clock.System.now().toEpochMilliseconds()
             val dayMs = 86_400_000L
@@ -1699,42 +1699,41 @@ class SqlDelightFinanceRepository(
         val now = Clock.System.now().toEpochMilliseconds()
         val id = nextId("trf")
 
-        lateinit var fromName: String
-        lateinit var toName: String
+        val fromRow = db.pocketPilotQueries.selectAccountById(fromAccountId).awaitAsOneOrNull()
+            ?: throw IllegalArgumentException("Source account not found")
+        val toRow = db.pocketPilotQueries.selectAccountById(toAccountId).awaitAsOneOrNull()
+            ?: throw IllegalArgumentException("Destination account not found")
+
+        require(fromRow.is_archived == 0L && toRow.is_archived == 0L) {
+            "Cannot transfer using archived accounts"
+        }
+
+        val fromCurrency = CurrencyCode.fromCode(fromRow.currency_code)
+        val toCurrency = CurrencyCode.fromCode(toRow.currency_code)
+        require(fromCurrency == amount.currency && toCurrency == amount.currency) {
+            "Transfer currency must match both accounts"
+        }
+
+        val fromType = AccountType.fromString(fromRow.account_type)
+        val toType = AccountType.fromString(toRow.account_type)
+
+        // Asset accounts decrease when sending and increase when receiving.
+        // Credit liability accounts increase balance owed when sending (cash advance)
+        // and decrease balance owed when receiving (bill payment).
+        val newFromBalance = if (fromType.isLiability) {
+            fromRow.current_balance_minor + amount.minorUnits
+        } else {
+            fromRow.current_balance_minor - amount.minorUnits
+        }
+        val newToBalance = if (toType.isLiability) {
+            toRow.current_balance_minor - amount.minorUnits
+        } else {
+            toRow.current_balance_minor + amount.minorUnits
+        }
+        val fromName = fromRow.name
+        val toName = toRow.name
 
         db.transaction {
-            val fromRow = db.pocketPilotQueries.selectAccountById(fromAccountId).executeAsOneOrNull()
-                ?: throw IllegalArgumentException("Source account not found")
-            val toRow = db.pocketPilotQueries.selectAccountById(toAccountId).executeAsOneOrNull()
-                ?: throw IllegalArgumentException("Destination account not found")
-
-            require(fromRow.is_archived == 0L && toRow.is_archived == 0L) {
-                "Cannot transfer using archived accounts"
-            }
-
-            val fromCurrency = CurrencyCode.fromCode(fromRow.currency_code)
-            val toCurrency = CurrencyCode.fromCode(toRow.currency_code)
-            require(fromCurrency == amount.currency && toCurrency == amount.currency) {
-                "Transfer currency must match both accounts"
-            }
-
-            val fromType = AccountType.fromString(fromRow.account_type)
-            val toType = AccountType.fromString(toRow.account_type)
-
-            // Asset accounts decrease when sending and increase when receiving.
-            // Credit liability accounts increase balance owed when sending (cash advance)
-            // and decrease balance owed when receiving (bill payment).
-            val newFromBalance = if (fromType.isLiability) {
-                fromRow.current_balance_minor + amount.minorUnits
-            } else {
-                fromRow.current_balance_minor - amount.minorUnits
-            }
-            val newToBalance = if (toType.isLiability) {
-                toRow.current_balance_minor - amount.minorUnits
-            } else {
-                toRow.current_balance_minor + amount.minorUnits
-            }
-
             db.pocketPilotQueries.updateAccountBalance(newFromBalance, now, fromAccountId)
             db.pocketPilotQueries.updateAccountBalance(newToBalance, now, toAccountId)
             db.pocketPilotQueries.insertTransfer(
@@ -1747,9 +1746,6 @@ class SqlDelightFinanceRepository(
                 occurred_at_epoch_ms = occurredAtEpochMs,
                 created_at_epoch_ms = now,
             )
-
-            fromName = fromRow.name
-            toName = toRow.name
         }
 
         syncCoordinator.enqueue(
@@ -1819,23 +1815,23 @@ class SqlDelightFinanceRepository(
         val fingerprint = computeFingerprint(accountId, kind, amount, cleanTitle, occurredAtEpochMs)
         val tagsCsv = tags.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(",")
 
-        lateinit var accountName: String
-        lateinit var categoryName: String
-        var categoryColor = 0xFF10B981L
+        val accRow = db.pocketPilotQueries.selectAccountById(accountId).awaitAsOneOrNull()
+            ?: throw IllegalArgumentException("Account not found")
+        val catRow = db.pocketPilotQueries.selectCategoryById(categoryId).awaitAsOneOrNull()
+            ?: throw IllegalArgumentException("Category not found")
+
+        val accCurrency = CurrencyCode.fromCode(accRow.currency_code)
+        require(accCurrency == amount.currency) {
+            "Transaction currency (${amount.currency.code}) must match account currency (${accCurrency.code})"
+        }
+
+        val accType = AccountType.fromString(accRow.account_type)
+        val delta = balanceDelta(accType, kind, amount.minorUnits)
+        val accountName = accRow.name
+        val categoryName = catRow.name
+        val categoryColor = catRow.color_hex
 
         db.transaction {
-            val accRow = db.pocketPilotQueries.selectAccountById(accountId).executeAsOneOrNull()
-                ?: throw IllegalArgumentException("Account not found")
-            val catRow = db.pocketPilotQueries.selectCategoryById(categoryId).executeAsOneOrNull()
-                ?: throw IllegalArgumentException("Category not found")
-
-            val accCurrency = CurrencyCode.fromCode(accRow.currency_code)
-            require(accCurrency == amount.currency) {
-                "Transaction currency (${amount.currency.code}) must match account currency (${accCurrency.code})"
-            }
-
-            val accType = AccountType.fromString(accRow.account_type)
-            val delta = balanceDelta(accType, kind, amount.minorUnits)
             db.pocketPilotQueries.updateAccountBalance(
                 current_balance_minor = accRow.current_balance_minor + delta,
                 updated_at_epoch_ms = now,
@@ -1860,10 +1856,6 @@ class SqlDelightFinanceRepository(
                 created_at_epoch_ms = now,
                 updated_at_epoch_ms = now,
             )
-
-            accountName = accRow.name
-            categoryName = catRow.name
-            categoryColor = catRow.color_hex
         }
 
         syncCoordinator.enqueue(
@@ -1913,31 +1905,37 @@ class SqlDelightFinanceRepository(
         val fingerprint = computeFingerprint(accountId, kind, amount, cleanTitle, occurredAtEpochMs)
         val tagsCsv = tags.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(",")
 
-        db.transaction {
-            val existing = db.pocketPilotQueries.selectTransactionById(transactionId).executeAsOneOrNull()
-                ?: throw IllegalArgumentException("Transaction not found")
-            val oldAcc = db.pocketPilotQueries.selectAccountById(existing.account_id).executeAsOneOrNull()
-                ?: throw IllegalArgumentException("Original account not found")
+        val existing = db.pocketPilotQueries.selectTransactionById(transactionId).awaitAsOneOrNull()
+            ?: throw IllegalArgumentException("Transaction not found")
+        val oldAcc = db.pocketPilotQueries.selectAccountById(existing.account_id).awaitAsOneOrNull()
+            ?: throw IllegalArgumentException("Original account not found")
+        val newAcc = db.pocketPilotQueries.selectAccountById(accountId).awaitAsOneOrNull()
+            ?: throw IllegalArgumentException("Target account not found")
 
-            val oldType = AccountType.fromString(oldAcc.account_type)
-            val oldKind = TransactionKind.fromString(existing.kind)
-            val revertDelta = -balanceDelta(oldType, oldKind, existing.amount_minor)
+        val oldType = AccountType.fromString(oldAcc.account_type)
+        val oldKind = TransactionKind.fromString(existing.kind)
+        val revertDelta = -balanceDelta(oldType, oldKind, existing.amount_minor)
+
+        val newCurrency = CurrencyCode.fromCode(newAcc.currency_code)
+        require(newCurrency == amount.currency) {
+            "Transaction currency must match account currency"
+        }
+        val newType = AccountType.fromString(newAcc.account_type)
+        val applyDelta = balanceDelta(newType, kind, amount.minorUnits)
+        val newBaseBalance = if (oldAcc.id == newAcc.id) {
+            oldAcc.current_balance_minor + revertDelta
+        } else {
+            newAcc.current_balance_minor
+        }
+
+        db.transaction {
             db.pocketPilotQueries.updateAccountBalance(
                 current_balance_minor = oldAcc.current_balance_minor + revertDelta,
                 updated_at_epoch_ms = now,
                 id = oldAcc.id,
             )
-
-            val newAcc = db.pocketPilotQueries.selectAccountById(accountId).executeAsOneOrNull()
-                ?: throw IllegalArgumentException("Target account not found")
-            val newCurrency = CurrencyCode.fromCode(newAcc.currency_code)
-            require(newCurrency == amount.currency) {
-                "Transaction currency must match account currency"
-            }
-            val newType = AccountType.fromString(newAcc.account_type)
-            val applyDelta = balanceDelta(newType, kind, amount.minorUnits)
             db.pocketPilotQueries.updateAccountBalance(
-                current_balance_minor = newAcc.current_balance_minor + applyDelta,
+                current_balance_minor = newBaseBalance + applyDelta,
                 updated_at_epoch_ms = now,
                 id = newAcc.id,
             )
@@ -1962,10 +1960,10 @@ class SqlDelightFinanceRepository(
 
     override suspend fun deleteTransaction(transactionId: String) {
         val now = Clock.System.now().toEpochMilliseconds()
+        val existing = db.pocketPilotQueries.selectTransactionById(transactionId).awaitAsOneOrNull()
+            ?: return
+        val acc = db.pocketPilotQueries.selectAccountById(existing.account_id).awaitAsOneOrNull()
         db.transaction {
-            val existing = db.pocketPilotQueries.selectTransactionById(transactionId).executeAsOneOrNull()
-                ?: return@transaction
-            val acc = db.pocketPilotQueries.selectAccountById(existing.account_id).executeAsOneOrNull()
             if (acc != null) {
                 val accType = AccountType.fromString(acc.account_type)
                 val kind = TransactionKind.fromString(existing.kind)
@@ -1995,7 +1993,7 @@ class SqlDelightFinanceRepository(
         occurredAtEpochMs: Long,
     ): List<TransactionItem> {
         val fp = computeFingerprint(accountId, kind, amount, title.trim(), occurredAtEpochMs)
-        val matches = db.pocketPilotQueries.selectTransactionsByFingerprint(fp).executeAsList()
+        val matches = db.pocketPilotQueries.selectTransactionsByFingerprint(fp).awaitAsList()
         return matches.map { row ->
             TransactionItem(
                 id = row.id,
