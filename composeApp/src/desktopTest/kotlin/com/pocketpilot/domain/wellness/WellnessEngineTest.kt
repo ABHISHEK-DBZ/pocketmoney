@@ -66,4 +66,42 @@ class WellnessEngineTest {
         assertTrue(report.milestones.any { it.title == "Emergency Fund 50%+ Funded" && it.achieved })
         assertTrue(report.disclaimer.contains("Not a credit score", ignoreCase = true))
     }
+
+    @Test
+    fun lowSavingsAndMissingEmergencyGoalGenerateSupportiveRecommendations() {
+        val inr = CurrencyCode.INR
+        val analytics = AnalyticsReport(
+            currency = inr,
+            totalIncome = Money.ofMajor(40_000, inr),
+            totalExpenses = Money.ofMajor(39_000, inr),
+            netSavings = Money.ofMajor(1_000, inr),
+            savingsRatePercent = 2,
+            monthlyCashFlow = emptyList(),
+            weeklyCashFlow = emptyList(),
+            categoryBreakdown = emptyList(),
+            accountBreakdown = emptyList(),
+            spendingAnomalies = emptyList(),
+            recurringExpenses = emptyList(),
+            budgetComparisons = emptyList(),
+            projectedMonthlyIncome = Money.ofMajor(40_000, inr),
+            projectedMonthlyExpense = Money.ofMajor(39_000, inr),
+            projectedMonthlySavings = Money.ofMajor(1_000, inr),
+            excludedOtherCurrencyCount = 0,
+        )
+        val budgets = BudgetOverview(
+            currency = inr,
+            totalEffectiveLimit = Money.ofMajor(20_000, inr),
+            totalSpent = Money.ofMajor(22_000, inr),
+            totalRemaining = Money.ofMajor(-2_000, inr),
+            overallUtilizationBasisPoints = 11_000,
+            warningCount = 0,
+            exceededCount = 1,
+            evaluations = emptyList(),
+        )
+
+        val report = WellnessEngine.evaluate(analytics, budgets, emptyList(), inr)
+        assertTrue(report.recommendations.any { it.contains("20% savings rate") })
+        assertTrue(report.recommendations.any { it.contains("Emergency Fund") })
+        assertTrue(report.recommendations.any { it.contains("exceeded 100%") })
+    }
 }

@@ -14,6 +14,14 @@ import com.pocketpilot.domain.goals.GoalPriority
 import com.pocketpilot.domain.goals.GoalStatus
 import com.pocketpilot.domain.goals.GoalTemplate
 import com.pocketpilot.domain.goals.SavingsGoal
+import com.pocketpilot.intelligence.ai.AiCalculationStep
+import com.pocketpilot.intelligence.ai.AiConsentSettings
+import com.pocketpilot.intelligence.ai.AiExecutionSource
+import com.pocketpilot.intelligence.ai.AiExplanationPayload
+import com.pocketpilot.intelligence.ai.AiMessage
+import com.pocketpilot.intelligence.ai.AiMessageRole
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import com.pocketpilot.domain.model.AccountSummary
 import com.pocketpilot.domain.model.AccountType
 import com.pocketpilot.domain.model.Category
@@ -98,6 +106,12 @@ interface FinanceRepository {
     ): GoalContribution
 
     suspend fun removeGoalContribution(contributionId: String)
+
+    fun observeAIConsent(): Flow<AiConsentSettings>
+    suspend fun updateAIConsent(cloudAiEnabled: Boolean, redactSensitiveAmounts: Boolean)
+    fun observeAIConversations(): Flow<List<AiMessage>>
+    suspend fun saveAIMessage(message: AiMessage)
+    suspend fun clearAIConversations()
 
     suspend fun seedStarterDataIfEmpty()
 
@@ -603,6 +617,81 @@ class SqlDelightFinanceRepository(
             }
             db.pocketPilotQueries.deleteGoalContributionById(contributionId)
         }
+    }
+
+    override fun observeAIConsent(): Flow<AiConsentSettings> =
+        db.pocketPilotQueries.selectAIConsent()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                val row = rows.firstOrNull()
+                if (row == null) {
+                    AiConsentSettings()
+                } else {
+                    AiConsentSettings(
+                        cloudAiEnabled = row.cloud_ai_enabled != 0L,
+                        redactSensitiveAmounts = row.redact_sensitive_amounts != 0L,
+                        updatedAtEpochMs = row.updated_at_epoch_ms,
+                    )
+                }
+            }
+
+    override suspend fun updateAIConsent(cloudAiEnabled: Boolean, redactSensitiveAmounts: Boolean) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        db.pocketPilotQueries.upsertAIConsent(
+            cloud_ai_enabled = if (cloudAiEnabled) 1L else 0L,
+            redact_sensitive_amounts = if (redactSensitiveAmounts) 1L else 0L,
+            updated_at_epoch_ms = now,
+        )
+    }
+
+    override fun observeAIConversations(): Flow<List<AiMessage>> =
+        db.pocketPilotQueries.selectAllAIConversations()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows ->
+                rows.map { row ->
+                    val payload = row.explanation_json?.let {
+                        runCatching { Json.decodeFromString<AiExplanationPayload>(it) }.getOrNull()
+                    }
+                    val source = payload?.source?.let { s ->
+                        AiExecutionSource.entries.firstOrNull { it.name == s }
+                    } ?: AiExecutionSource.LOCAL_DETERMINISTIC
+                    AiMessage(
+                        id = row.id,
+                        role = AiMessageRole.fromString(row.role),
+                        text = row.message,
+                        source = source,
+                        calculations = payload?.steps ?: emptyList(),
+                        followUpPrompts = payload?.followUps ?: emptyList(),
+                        isEstimate = payload?.isEstimate ?: false,
+                        createdAtEpochMs = row.created_at_epoch_ms,
+                    )
+                }
+            }
+
+    override suspend fun saveAIMessage(message: AiMessage) {
+        val now = if (message.createdAtEpochMs > 0L) message.createdAtEpochMs else Clock.System.now().toEpochMilliseconds()
+        val id = if (message.id.isNotBlank()) message.id else nextId("ai")
+        val payloadJson = Json.encodeToString(
+            AiExplanationPayload(
+                source = message.source.name,
+                isEstimate = message.isEstimate,
+                steps = message.calculations,
+                followUps = message.followUpPrompts,
+            ),
+        )
+        db.pocketPilotQueries.insertAIConversation(
+            id = id,
+            role = message.role.name,
+            message = message.text,
+            explanation_json = payloadJson,
+            created_at_epoch_ms = now,
+        )
+    }
+
+    override suspend fun clearAIConversations() {
+        db.pocketPilotQueries.clearAIConversations()
     }
 
     override suspend fun seedStarterDataIfEmpty() {

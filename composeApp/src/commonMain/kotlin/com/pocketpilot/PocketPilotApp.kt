@@ -71,13 +71,16 @@ import com.pocketpilot.domain.analytics.AnalyticsFilter
 import com.pocketpilot.domain.budget.BudgetEngine
 import com.pocketpilot.domain.budget.BudgetOverview
 import com.pocketpilot.domain.goals.GoalEvaluation
+import com.pocketpilot.domain.goals.SavingsGoal
 import com.pocketpilot.domain.goals.SavingsGoalEngine
 import com.pocketpilot.domain.model.AccountSummary
 import com.pocketpilot.domain.model.TransactionFilter
 import com.pocketpilot.domain.model.TransactionSort
+import com.pocketpilot.domain.simulator.SimulatorBaseline
 import com.pocketpilot.domain.wellness.WellnessEngine
 import com.pocketpilot.domain.wellness.WellnessReport
 import com.pocketpilot.feature.accounts.AccountsScreen
+import com.pocketpilot.feature.ai.AiAssistantScreen
 import com.pocketpilot.feature.analytics.AnalyticsScreen
 import com.pocketpilot.feature.budgets.BudgetsScreen
 import com.pocketpilot.feature.csvimport.CsvImportScreen
@@ -86,8 +89,13 @@ import com.pocketpilot.feature.dashboard.DashboardUiState
 import com.pocketpilot.feature.dashboard.DashboardViewModel
 import com.pocketpilot.feature.goals.SavingsGoalsScreen
 import com.pocketpilot.feature.navigation.PocketPilotDestination
+import com.pocketpilot.feature.simulator.SimulatorScreen
 import com.pocketpilot.feature.transactions.TransactionsScreen
 import com.pocketpilot.feature.wellness.WellnessScreen
+import com.pocketpilot.intelligence.ai.AiConsentSettings
+import com.pocketpilot.intelligence.ai.AiMessage
+import com.pocketpilot.intelligence.ai.ReadOnlyFinancialTools
+import com.pocketpilot.intelligence.ai.SnapshotReadOnlyFinancialTools
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
 
@@ -205,6 +213,39 @@ fun PocketPilotApp() {
                     )
                 }
 
+                val aiConsent by remember(repo) { repo.observeAIConsent() }.collectAsState(initial = AiConsentSettings())
+                val aiMessages by remember(repo) { repo.observeAIConversations() }.collectAsState(initial = emptyList())
+                val readOnlyTools = remember(
+                    accountSummary,
+                    accounts,
+                    categories,
+                    allTransactions,
+                    budgets,
+                    goals,
+                    goalContributions,
+                ) {
+                    SnapshotReadOnlyFinancialTools(
+                        currency = CurrencyCode.INR,
+                        nowEpochMs = Clock.System.now().toEpochMilliseconds(),
+                        accountSummary = accountSummary,
+                        accounts = accounts,
+                        categories = categories,
+                        transactions = allTransactions,
+                        budgets = budgets,
+                        goals = goals,
+                        goalContributions = goalContributions,
+                    )
+                }
+                val simulatorBaseline = remember(accountSummary, dashboardState) {
+                    SimulatorBaseline(
+                        currency = CurrencyCode.INR,
+                        availableBalance = accountSummary.availableBalance,
+                        monthlyIncome = dashboardState.monthlyIncome,
+                        monthlyExpenses = dashboardState.monthlyExpenses,
+                        reserveBuffer = Money.ofMajor(25_000, CurrencyCode.INR),
+                    )
+                }
+
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
@@ -238,6 +279,12 @@ fun PocketPilotApp() {
                             analyticsFilter = analyticsFilter,
                             onAnalyticsFilterChange = { analyticsFilter = it },
                             wellnessReport = wellnessReport,
+                            aiMessages = aiMessages,
+                            aiConsent = aiConsent,
+                            readOnlyTools = readOnlyTools,
+                            simulatorBaseline = simulatorBaseline,
+                            goals = goals,
+                            goalContributions = goalContributions,
                             onNavigate = { selectedDestination = it },
                             onNavigateHome = { selectedDestination = PocketPilotDestination.HOME },
                         )
@@ -492,6 +539,12 @@ private fun DestinationContent(
     analyticsFilter: AnalyticsFilter,
     onAnalyticsFilterChange: (AnalyticsFilter) -> Unit,
     wellnessReport: WellnessReport,
+    aiMessages: List<AiMessage>,
+    aiConsent: AiConsentSettings,
+    readOnlyTools: ReadOnlyFinancialTools,
+    simulatorBaseline: SimulatorBaseline,
+    goals: List<SavingsGoal>,
+    goalContributions: List<com.pocketpilot.domain.goals.GoalContribution>,
     onNavigate: (PocketPilotDestination) -> Unit,
     onNavigateHome: () -> Unit,
 ) {
@@ -505,6 +558,8 @@ private fun DestinationContent(
             onQuickImportCsv = { onNavigate(PocketPilotDestination.CSV_IMPORT) },
             onQuickCreateBudget = { onNavigate(PocketPilotDestination.BUDGETS) },
             onQuickOpenWellness = { onNavigate(PocketPilotDestination.WELLNESS) },
+            onQuickOpenAi = { onNavigate(PocketPilotDestination.AI_ASSISTANT) },
+            onQuickOpenSimulator = { onNavigate(PocketPilotDestination.SIMULATOR) },
         )
 
         PocketPilotDestination.ACCOUNTS -> AccountsScreen(
@@ -565,6 +620,20 @@ private fun DestinationContent(
 
         PocketPilotDestination.WELLNESS -> WellnessScreen(
             report = wellnessReport,
+        )
+
+        PocketPilotDestination.AI_ASSISTANT -> AiAssistantScreen(
+            messages = aiMessages,
+            consent = aiConsent,
+            tools = readOnlyTools,
+            repository = repository,
+        )
+
+        PocketPilotDestination.SIMULATOR -> SimulatorScreen(
+            baseline = simulatorBaseline,
+            goals = goals,
+            goalContributions = goalContributions,
+            isSensitiveHidden = dashboardState.isSensitiveHidden,
         )
 
         else -> Box(

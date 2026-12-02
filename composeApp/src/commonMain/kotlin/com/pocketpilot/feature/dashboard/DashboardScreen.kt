@@ -53,6 +53,8 @@ fun DashboardScreen(
     onQuickImportCsv: () -> Unit = {},
     onQuickCreateBudget: () -> Unit = {},
     onQuickOpenWellness: () -> Unit = {},
+    onQuickOpenAi: () -> Unit = {},
+    onQuickOpenSimulator: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = PocketPilotThemeTokens.colors
@@ -83,7 +85,8 @@ fun DashboardScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     PocketSecondaryButton(text = "Import CSV", onClick = onQuickImportCsv)
-                    PocketPrimaryButton(text = "Budgets", onClick = onQuickCreateBudget)
+                    PocketSecondaryButton(text = "What-If", onClick = onQuickOpenSimulator)
+                    PocketPrimaryButton(text = "Ask AI", onClick = onQuickOpenAi)
                     IconButton(onClick = onToggleSensitive) {
                         Icon(
                             imageVector = if (masked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,

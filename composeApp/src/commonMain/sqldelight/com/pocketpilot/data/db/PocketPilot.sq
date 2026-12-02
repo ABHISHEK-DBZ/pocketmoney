@@ -370,3 +370,21 @@ INSERT INTO GoalContribution(
 
 deleteGoalContributionById:
 DELETE FROM GoalContribution WHERE id = ?;
+
+-- AI Conversation & Consent Queries
+selectAllAIConversations:
+SELECT * FROM AIConversation ORDER BY created_at_epoch_ms ASC;
+
+insertAIConversation:
+INSERT INTO AIConversation(id, role, message, explanation_json, created_at_epoch_ms)
+VALUES (?, ?, ?, ?, ?);
+
+clearAIConversations:
+DELETE FROM AIConversation;
+
+selectAIConsent:
+SELECT * FROM AIConsent WHERE id = 'default';
+
+upsertAIConsent:
+INSERT OR REPLACE INTO AIConsent(id, cloud_ai_enabled, redact_sensitive_amounts, updated_at_epoch_ms)
+VALUES ('default', ?, ?, ?);

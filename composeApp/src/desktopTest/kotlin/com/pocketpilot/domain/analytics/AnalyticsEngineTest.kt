@@ -82,4 +82,28 @@ class AnalyticsEngineTest {
         assertEquals(0, report.savingsRatePercent)
         assertEquals(Money.zero(CurrencyCode.INR), report.projectedMonthlySavings)
     }
+
+    @Test
+    fun detectsSpendingAnomaliesRecurringExpensesAndAccountFilters() {
+        val nowMs = epochMs(2026, 12, 15)
+        val txs = listOf(
+            tx("t1", TransactionKind.EXPENSE, 500, CurrencyCode.INR, epochMs(2026, 12, 2), "cat-food", "Cafe"),
+            tx("t2", TransactionKind.EXPENSE, 500, CurrencyCode.INR, epochMs(2026, 12, 5), "cat-food", "Cafe"),
+            // > 1.5x average triggers anomaly
+            tx("t3", TransactionKind.EXPENSE, 4_000, CurrencyCode.INR, epochMs(2026, 12, 8), "cat-food", "Big Dinner"),
+        )
+
+        val report = AnalyticsEngine.analyze(
+            transactions = txs,
+            budgetEvaluations = emptyList(),
+            filter = AnalyticsFilter(dateRange = AnalyticsDateRange.THIS_MONTH, accountId = "acc-1", currency = CurrencyCode.INR),
+            nowEpochMs = nowMs,
+        )
+
+        assertEquals(1, report.spendingAnomalies.size)
+        assertEquals("Big Dinner", report.spendingAnomalies.first().title)
+        assertEquals(1, report.recurringExpenses.size)
+        assertEquals("Cafe", report.recurringExpenses.first().title)
+        assertEquals(2, report.recurringExpenses.first().occurrences)
+    }
 }
