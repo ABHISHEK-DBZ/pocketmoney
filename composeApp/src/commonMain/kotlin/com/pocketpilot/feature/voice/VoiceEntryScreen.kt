@@ -1,6 +1,9 @@
 package com.pocketpilot.feature.voice
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -11,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Mic
@@ -19,6 +23,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,17 +33,25 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pocketpilot.core.money.CurrencyCode
 import com.pocketpilot.core.money.Money
+import com.pocketpilot.core.ui.charts.VoiceParticleGlobe
+import com.pocketpilot.core.ui.components.FilterBar
 import com.pocketpilot.core.ui.components.MetricBadge
 import com.pocketpilot.core.ui.components.PocketCard
 import com.pocketpilot.core.ui.components.PocketConfirmDialog
 import com.pocketpilot.core.ui.components.PocketErrorState
 import com.pocketpilot.core.ui.components.PocketLoadingState
+import com.pocketpilot.core.ui.components.PocketPageHeader
 import com.pocketpilot.core.ui.components.PocketPrimaryButton
 import com.pocketpilot.core.ui.components.PocketSecondaryButton
 import com.pocketpilot.core.ui.components.PocketTextField
+import com.pocketpilot.core.ui.components.PocketResponsivePage
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 import com.pocketpilot.data.repository.FinanceRepository
 import com.pocketpilot.domain.model.Category
@@ -113,52 +126,58 @@ fun VoiceEntryScreen(
         editNotes = parsed.notes
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    PocketResponsivePage(
+        modifier = modifier,
+        verticalSpacing = 14.dp,
     ) {
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Voice Transaction Entry", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-                    Text(
-                        "Speak or type naturally — review and confirm before saving",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textMuted,
-                    )
-                }
-                MetricBadge(
-                    text = if (SpeechRecognizer.isNativeSpeechSupported()) "Mic Supported" else "Manual Fallback Ready",
-                    containerColor = if (SpeechRecognizer.isNativeSpeechSupported()) colors.emeraldAccent else colors.infoBlue,
-                    contentColor = if (SpeechRecognizer.isNativeSpeechSupported()) colors.emeraldAccent else colors.infoBlue,
-                )
-            }
+        item(key = "header") {
+            PocketPageHeader(
+                title = "Voice Entry",
+                subtitle = "Speak naturally to parse and confirm transactions",
+            )
         }
-
         item {
-            PocketCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
+            val heroGradient = Brush.linearGradient(
+                colors = listOf(Color(0xFF071F15), Color(0xFF0E3E2A), Color(0xFF165B3E)),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(heroGradient)
+                    .padding(20.dp),
+            ) {
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("1. Voice or Text Input", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-                    PocketPrimaryButton(
-                        text = if (isListening) "Listening…" else "Speak Now",
-                        enabled = !isListening,
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.White.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    ) {
+                        Text(
+                            text = if (isListening) "Listening… Speak now" else if (SpeechRecognizer.isNativeSpeechSupported()) "Voice Orb Ready" else "Text Mode",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xFF4CE88A),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+
+                    VoiceParticleGlobe(
+                        isListening = isListening,
                         onClick = {
+                            if (isListening) return@VoiceParticleGlobe
                             isListening = true
                             speechErrorMessage = null
                             speechStatusMessage = null
                             scope.launch {
                                 when (val res = SpeechRecognizer.recognizeOnce()) {
                                     is SpeechRecognitionResult.Success -> {
-                                        speechStatusMessage = "Speech captured locally."
+                                        speechStatusMessage = "Speech captured."
                                         applyParsedTranscript(res.transcript)
                                     }
                                     is SpeechRecognitionResult.PermissionDenied -> {
@@ -178,34 +197,53 @@ fun VoiceEntryScreen(
                             }
                         },
                     )
+
+                    Text(
+                        text = if (isListening) "Listening… Speak clearly" else "Tap the orb to speak a transaction",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                    )
+                    Text(
+                        text = "Example: \"I spent 500 rupees on food\" • \"Received 15000 rupees salary\"",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.78f),
+                    )
+                    Text(
+                        text = "On-device parsing • Audio is never stored",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFB5C982),
+                    )
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+            }
+        }
+
+        item {
+            PocketCard(modifier = Modifier.fillMaxWidth()) {
                 PocketTextField(
                     value = transcript,
                     onValueChange = { transcript = it },
-                    label = "Transaction sentence",
-                    placeholder = "e.g. Spent 250 rupees on food today.",
+                    label = "Or type naturally",
+                    placeholder = "e.g. Coffee 150 today",
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PocketSecondaryButton(
-                        text = "Parse Text",
-                        enabled = transcript.isNotBlank(),
-                        onClick = { applyParsedTranscript(transcript) },
-                    )
-                }
                 Spacer(modifier = Modifier.height(10.dp))
-                Text("Quick Examples", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+                PocketSecondaryButton(
+                    text = "Parse Text",
+                    enabled = transcript.isNotBlank(),
+                    onClick = { applyParsedTranscript(transcript) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Try an example", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
                 Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    VOICE_EXAMPLES.forEach { sample ->
-                        FilterChip(
-                            selected = false,
-                            onClick = { applyParsedTranscript(sample) },
-                            label = { Text(sample) },
-                        )
-                    }
-                }
+                val shortExamples = listOf(
+                    "Food ₹250" to "Spent 250 rupees on food today.",
+                    "Salary ₹15,000" to "Received 15,000 rupees salary yesterday.",
+                    "Uber ₹120" to "Spent 120 rupees on Uber.",
+                )
+                FilterBar(
+                    items = shortExamples.map { it.first to false },
+                    onSelect = { idx -> applyParsedTranscript(shortExamples[idx].second) },
+                )
             }
         }
 

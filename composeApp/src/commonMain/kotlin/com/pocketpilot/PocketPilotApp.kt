@@ -1,23 +1,43 @@
 package com.pocketpilot
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,10 +45,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,11 +69,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -59,7 +85,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pocketpilot.core.money.CurrencyCode
 import com.pocketpilot.core.money.Money
 import com.pocketpilot.core.ui.components.AmbientBackgroundLayer
@@ -71,12 +99,24 @@ import com.pocketpilot.core.ui.components.PocketFab
 import com.pocketpilot.core.ui.components.PocketIconButton
 import com.pocketpilot.core.ui.components.PocketLoadingState
 import com.pocketpilot.core.ui.components.PocketPilotAppBar
+import com.pocketpilot.core.ui.components.PocketPilotBrandHeader
+import com.pocketpilot.core.ui.components.PocketPilotBrandMark
+import com.pocketpilot.core.ui.components.PocketCommandSearchDialog
+import com.pocketpilot.core.ui.components.PocketFloatingNavBar
 import com.pocketpilot.core.ui.components.PocketPrimaryButton
+import com.pocketpilot.core.ui.components.PocketQuickCalculatorSheet
 import com.pocketpilot.core.ui.components.PocketSnackbar
+import com.pocketpilot.core.ui.components.PocketSnowGlobeWidget
+import com.pocketpilot.core.ui.components.PocketSuccessRevealOverlay
 import com.pocketpilot.core.ui.components.PocketTextField
 import com.pocketpilot.core.ui.components.PrimaryButton
 import com.pocketpilot.core.ui.components.SyncDisplayState
 import com.pocketpilot.core.ui.components.SyncStatusIndicator
+import com.pocketpilot.core.ui.components.WebWorkspaceShell
+import com.pocketpilot.core.ui.motion.ThemeTransitionOverlay
+import com.pocketpilot.core.ui.motion.pocketSpringPress
+import com.pocketpilot.core.ui.navigation.PlatformBackHandler
+import com.pocketpilot.core.ui.theme.AppThemeMode
 import com.pocketpilot.core.ui.theme.PocketPilotTheme
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 import com.pocketpilot.data.db.DatabaseFactory
@@ -96,6 +136,7 @@ import com.pocketpilot.domain.goals.SavingsGoal
 import com.pocketpilot.domain.goals.SavingsGoalEngine
 import com.pocketpilot.domain.model.AccountSummary
 import com.pocketpilot.domain.model.TransactionFilter
+import com.pocketpilot.domain.model.TransactionKind
 import com.pocketpilot.domain.model.TransactionSort
 import com.pocketpilot.domain.notifications.AppNotificationItem
 import com.pocketpilot.domain.notifications.ReminderPlanner
@@ -120,11 +161,13 @@ import com.pocketpilot.feature.csvimport.CsvImportScreen
 import com.pocketpilot.feature.dashboard.DashboardScreen
 import com.pocketpilot.feature.dashboard.DashboardUiState
 import com.pocketpilot.feature.dashboard.DashboardViewModel
+import com.pocketpilot.feature.dashboard.WebDashboardScreen
 import com.pocketpilot.feature.goals.SavingsGoalsScreen
 import com.pocketpilot.feature.navigation.MoreDestinationsScreen
 import com.pocketpilot.feature.navigation.PocketPilotDestination
 import com.pocketpilot.feature.notifications.NotificationCentreScreen
 import com.pocketpilot.feature.onboarding.OnboardingScreen
+import com.pocketpilot.feature.security.PinLockScreen
 import com.pocketpilot.feature.security.SecurityPrivacyScreen
 import com.pocketpilot.feature.settings.SettingsScreen
 import com.pocketpilot.feature.simulator.SimulatorScreen
@@ -135,14 +178,61 @@ import com.pocketpilot.intelligence.ai.AiConsentSettings
 import com.pocketpilot.intelligence.ai.AiMessage
 import com.pocketpilot.intelligence.ai.ReadOnlyFinancialTools
 import com.pocketpilot.intelligence.ai.SnapshotReadOnlyFinancialTools
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PocketPilotApp() {
-    var darkTheme by remember { mutableStateOf(false) }
-    var selectedDestination by remember { mutableStateOf(PocketPilotDestination.HOME) }
+fun PocketPilotApp(isWebExperience: Boolean = false) {
+    var themeMode by remember(isWebExperience) {
+        mutableStateOf(if (isWebExperience) AppThemeMode.LIGHT else AppThemeMode.DARK)
+    }
+    var themeTransitionKey by remember { mutableIntStateOf(0) }
+    val systemDark = isSystemInDarkTheme()
+    val darkTheme = when (themeMode) {
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+        AppThemeMode.SYSTEM -> systemDark
+    }
+    val onSetThemeMode: (AppThemeMode) -> Unit = { nextMode ->
+        if (nextMode != themeMode) {
+            themeMode = nextMode
+            themeTransitionKey++
+        }
+    }
+    val onSetDarkTheme: (Boolean) -> Unit = { dark ->
+        onSetThemeMode(if (dark) AppThemeMode.DARK else AppThemeMode.LIGHT)
+    }
+
+    val navBackStack = remember { mutableStateListOf(PocketPilotDestination.HOME) }
+    val selectedDestination = navBackStack.lastOrNull() ?: PocketPilotDestination.HOME
+    val navigateTo: (PocketPilotDestination) -> Unit = { dest ->
+        if (dest != selectedDestination) {
+            if (dest == PocketPilotDestination.HOME) {
+                navBackStack.clear()
+                navBackStack.add(PocketPilotDestination.HOME)
+            } else {
+                navBackStack.remove(dest)
+                navBackStack.add(dest)
+            }
+        }
+    }
+    val navigateBack: () -> Boolean = {
+        when {
+            navBackStack.size > 1 -> {
+                navBackStack.removeAt(navBackStack.lastIndex)
+                true
+            }
+            selectedDestination != PocketPilotDestination.HOME -> {
+                navBackStack.clear()
+                navBackStack.add(PocketPilotDestination.HOME)
+                true
+            }
+            else -> false
+        }
+    }
     var sidebarExpanded by remember { mutableStateOf(true) }
 
     val appScope = rememberCoroutineScope()
@@ -169,7 +259,11 @@ fun PocketPilotApp() {
     }
     val userSettings = userSettingsState.value
 
-    PocketPilotTheme(darkTheme = darkTheme, reducedMotion = userSettings.reducedMotion) {
+    PocketPilotTheme(
+        darkTheme = darkTheme,
+        reducedMotion = userSettings.reducedMotion,
+        useWebSaaSPalette = isWebExperience,
+    ) {
         val colors = PocketPilotThemeTokens.colors
 
         when {
@@ -222,13 +316,25 @@ fun PocketPilotApp() {
                 val budgets by remember(repo) {
                     repo.observeBudgets()
                 }.collectAsState(initial = emptyList())
-                val budgetOverview = remember(budgets, allTransactions, activeCurrency) {
-                    BudgetEngine.evaluateAll(
-                        budgets = budgets,
-                        transactions = allTransactions,
-                        nowEpochMs = Clock.System.now().toEpochMilliseconds(),
+                val budgetOverview by produceState(
+                    initialValue = BudgetEngine.evaluateAll(
+                        budgets = emptyList(),
+                        transactions = emptyList(),
+                        nowEpochMs = 0L,
                         currency = activeCurrency,
-                    )
+                    ),
+                    budgets,
+                    allTransactions,
+                    activeCurrency,
+                ) {
+                    value = withContext(Dispatchers.Default) {
+                        BudgetEngine.evaluateAll(
+                            budgets = budgets,
+                            transactions = allTransactions,
+                            nowEpochMs = Clock.System.now().toEpochMilliseconds(),
+                            currency = activeCurrency,
+                        )
+                    }
                 }
 
                 var showArchivedGoals by remember { mutableStateOf(false) }
@@ -238,27 +344,58 @@ fun PocketPilotApp() {
                 val goalContributions by remember(repo) {
                     repo.observeAllGoalContributions()
                 }.collectAsState(initial = emptyList())
-                val goalEvaluations = remember(goals, goalContributions) {
-                    val nowMs = Clock.System.now().toEpochMilliseconds()
-                    goals.map { SavingsGoalEngine.evaluate(it, goalContributions, nowMs) }
+                val goalEvaluations by produceState(
+                    initialValue = emptyList<GoalEvaluation>(),
+                    goals,
+                    goalContributions,
+                ) {
+                    value = withContext(Dispatchers.Default) {
+                        val nowMs = Clock.System.now().toEpochMilliseconds()
+                        goals.map { SavingsGoalEngine.evaluate(it, goalContributions, nowMs) }
+                    }
                 }
 
                 var analyticsFilter by remember { mutableStateOf(AnalyticsFilter(currency = activeCurrency)) }
-                val analyticsReport = remember(allTransactions, budgetOverview, analyticsFilter) {
-                    AnalyticsEngine.analyze(
-                        transactions = allTransactions,
-                        budgetEvaluations = budgetOverview.evaluations,
+                val analyticsReport by produceState(
+                    initialValue = AnalyticsEngine.analyze(
+                        transactions = emptyList(),
+                        budgetEvaluations = emptyList(),
                         filter = analyticsFilter,
                         nowEpochMs = Clock.System.now().toEpochMilliseconds(),
-                    )
+                    ),
+                    allTransactions,
+                    budgetOverview,
+                    analyticsFilter,
+                ) {
+                    value = withContext(Dispatchers.Default) {
+                        AnalyticsEngine.analyze(
+                            transactions = allTransactions,
+                            budgetEvaluations = budgetOverview.evaluations,
+                            filter = analyticsFilter,
+                            nowEpochMs = Clock.System.now().toEpochMilliseconds(),
+                        )
+                    }
                 }
-                val wellnessReport = remember(analyticsReport, budgetOverview, goalEvaluations, activeCurrency) {
-                    WellnessEngine.evaluate(
+                val wellnessReport by produceState(
+                    initialValue = WellnessEngine.evaluate(
                         analytics = analyticsReport,
                         budgetOverview = budgetOverview,
                         goalEvaluations = goalEvaluations,
                         currency = activeCurrency,
-                    )
+                    ),
+                    analyticsReport,
+                    budgetOverview,
+                    goalEvaluations,
+                    activeCurrency,
+                ) {
+                    value = withContext(Dispatchers.Default) {
+                        WellnessEngine.evaluate(
+                            analytics = analyticsReport,
+                            budgetOverview = budgetOverview,
+                            goalEvaluations = goalEvaluations,
+                            currency = activeCurrency,
+                        )
+                    }
                 }
 
                 val bills by remember(repo) { repo.observeBills() }.collectAsState(initial = emptyList())
@@ -306,8 +443,6 @@ fun PocketPilotApp() {
                 var isAppLocked by remember(securitySettings.appLockEnabled) {
                     mutableStateOf(securitySettings.appLockEnabled)
                 }
-                var pinInput by remember { mutableStateOf("") }
-                var pinError by remember { mutableStateOf<String?>(null) }
                 val lockoutTracker = remember { PinLockoutTracker() }
                 val readOnlyTools = remember(
                     activeCurrency,
@@ -381,56 +516,54 @@ fun PocketPilotApp() {
                     return@PocketPilotTheme
                 }
 
+                var showCommandSearch by remember { mutableStateOf(false) }
+                var quickEntryKind by remember { mutableStateOf<TransactionKind?>(null) }
+                var successRevealData by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+                val canHandleBack = successRevealData != null ||
+                    quickEntryKind != null ||
+                    showCommandSearch ||
+                    navBackStack.size > 1 ||
+                    selectedDestination != PocketPilotDestination.HOME
+
+                PlatformBackHandler(enabled = canHandleBack) {
+                    when {
+                        successRevealData != null -> successRevealData = null
+                        quickEntryKind != null -> quickEntryKind = null
+                        showCommandSearch -> showCommandSearch = false
+                        else -> navigateBack()
+                    }
+                }
+
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(colors.midnightBackground),
+                        .background(colors.midnightBackground)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown &&
+                                (event.isCtrlPressed || event.isMetaPressed) &&
+                                event.key == Key.K
+                            ) {
+                                showCommandSearch = !showCommandSearch
+                                true
+                            } else {
+                                false
+                            }
+                        },
                 ) {
                     val ambient = AmbientMode.entries.firstOrNull { it.name == userSettings.ambientMode } ?: AmbientMode.OFF
                     AmbientBackgroundLayer(
                         mode = ambient,
-                        isVisible = !isAppLocked && (selectedDestination == PocketPilotDestination.HOME || selectedDestination == PocketPilotDestination.SETTINGS),
+                        isVisible = !isAppLocked,
                     )
                     if (isAppLocked && securitySettings.appLockEnabled) {
-                        Box(
-                            modifier = Modifier.fillMaxSize().padding(24.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            PocketCard(modifier = Modifier.width(360.dp)) {
-                                Text("PocketPilot AI Locked", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text("Enter your PIN to unlock financial data.", style = MaterialTheme.typography.bodyMedium, color = colors.textMuted)
-                                Spacer(modifier = Modifier.height(12.dp))
-                                PocketTextField(
-                                    value = pinInput,
-                                    onValueChange = { pinInput = it; pinError = null },
-                                    label = "PIN",
-                                    isError = pinError != null,
-                                    supportingText = pinError,
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                PocketPrimaryButton(
-                                    text = "Unlock",
-                                    onClick = {
-                                        val now = Clock.System.now().toEpochMilliseconds()
-                                        if (lockoutTracker.isLockedOut(now)) {
-                                            val secs = lockoutTracker.remainingLockoutSeconds(now)
-                                            pinError = "Too many attempts. Try again in ${secs}s."
-                                        } else if (PinHasher.verifyPin(pinInput, securitySettings.pinSalt, securitySettings.pinHash)) {
-                                            lockoutTracker.reset()
-                                            isAppLocked = false
-                                            pinInput = ""
-                                            pinError = null
-                                        } else {
-                                            lockoutTracker.recordFailure(now)
-                                            val secs = lockoutTracker.remainingLockoutSeconds(now)
-                                            pinError = if (secs > 0) "Incorrect PIN. Locked for ${secs}s." else "Incorrect PIN"
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
+                        PinLockScreen(
+                            pinSalt = securitySettings.pinSalt,
+                            pinHash = securitySettings.pinHash,
+                            biometricEnabled = securitySettings.biometricEnabled,
+                            lockoutTracker = lockoutTracker,
+                            onUnlocked = { isAppLocked = false },
+                        )
                         return@BoxWithConstraints
                     }
 
@@ -438,19 +571,28 @@ fun PocketPilotApp() {
                     val isMedium = maxWidth >= 600.dp && maxWidth < 1024.dp
                     val isWideLayout = maxWidth >= 840.dp
 
-                    val screenTransitionMs = PocketPilotThemeTokens.motion.screenTransitionMs
+                    val reducedMotion = PocketPilotThemeTokens.motion.reducedMotion
                     val contentSlot: @Composable () -> Unit = {
                         AnimatedContent(
                             targetState = selectedDestination,
+                            contentKey = { it.name },
                             transitionSpec = {
-                                fadeIn(tween(screenTransitionMs)) togetherWith fadeOut(tween(screenTransitionMs))
+                                if (reducedMotion) {
+                                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                } else {
+                                    (fadeIn(tween(135)) + slideInVertically(tween(135)) { it / 40 }) togetherWith
+                                        fadeOut(tween(90))
+                                }
                             },
                         ) { activeDest ->
                             DestinationContent(
                                 destination = activeDest,
+                                isWebExperience = isWebExperience,
                                 isWideLayout = isWideLayout,
                                 darkTheme = darkTheme,
-                                onToggleTheme = { darkTheme = it },
+                                themeMode = themeMode,
+                                onThemeModeChange = onSetThemeMode,
+                                onToggleTheme = onSetDarkTheme,
                                 userSettings = userSettings,
                                 dashboardState = dashboardState,
                                 dashboardViewModel = dashboardViewModel,
@@ -491,47 +633,132 @@ fun PocketPilotApp() {
                                 syncOperations = syncOperations,
                                 syncConflicts = syncConflicts,
                                 onLockNow = { isAppLocked = true },
-                                onNavigate = { selectedDestination = it },
+                                onQuickEntry = { kind ->
+                                    if (accounts.any { !it.isArchived } && categories.isNotEmpty()) {
+                                        quickEntryKind = kind
+                                    } else {
+                                        navigateTo(PocketPilotDestination.ACCOUNTS)
+                                        appScope.launch { snackbarHostState.showSnackbar("Create an account first to record transactions.") }
+                                    }
+                                },
+                                onNavigate = navigateTo,
                             )
                         }
                     }
 
                     when {
+                        isWebExperience -> {
+                            WebWorkspaceShell(
+                                selectedDestination = selectedDestination,
+                                profileName = userSettings.profileName,
+                                wellnessScore = wellnessReport.totalScore,
+                                unreadNotificationsCount = unreadNotificationsCount,
+                                syncState = syncDisplayState,
+                                darkTheme = darkTheme,
+                                snackbarHostState = snackbarHostState,
+                                onNavigate = navigateTo,
+                                onOpenSearch = { showCommandSearch = true },
+                                onQuickAdd = {
+                                    if (accounts.any { !it.isArchived } && categories.isNotEmpty()) {
+                                        quickEntryKind = TransactionKind.EXPENSE
+                                    } else {
+                                        navigateTo(PocketPilotDestination.ACCOUNTS)
+                                        appScope.launch { snackbarHostState.showSnackbar("Create an account first to record transactions.") }
+                                    }
+                                },
+                                onToggleTheme = { onSetDarkTheme(!darkTheme) },
+                            ) {
+                                contentSlot()
+                            }
+                        }
+
                         isExpanded -> {
                             Row(modifier = Modifier.fillMaxSize()) {
                                 SidebarNavigation(
                                     selected = selectedDestination,
                                     expanded = sidebarExpanded,
                                     darkTheme = darkTheme,
+                                    ambientMode = ambient,
                                     unreadNotificationsCount = unreadNotificationsCount,
-                                    onSelect = { selectedDestination = it },
+                                    onSelect = navigateTo,
                                     onToggleExpand = { sidebarExpanded = !sidebarExpanded },
-                                    onToggleTheme = { darkTheme = !darkTheme },
+                                    onToggleTheme = { onSetDarkTheme(!darkTheme) },
+                                    onToggleSnowGlobe = { enabled ->
+                                        val nextMode = if (enabled) AmbientMode.SNOW_GLOBE else AmbientMode.OFF
+                                        appScope.launch {
+                                            repo.saveUserSettings(userSettings.copy(ambientMode = nextMode.name))
+                                        }
+                                    },
                                 )
+                                VerticalDivider(color = colors.cardBorder)
                                 Scaffold(
                                     containerColor = colors.midnightBackground,
                                     snackbarHost = { SnackbarHost(snackbarHostState) { PocketSnackbar(it) } },
                                     topBar = {
                                         PocketPilotAppBar(
                                             title = selectedDestination.label,
-                                            subtitle = "${activeCurrency.code} • ${if (userSettings.demoModeEnabled) "DEMO DATA" else "Local Ledger"}",
+                                            subtitle = "${activeCurrency.code} • Plan. Track. Grow.",
                                             actions = {
+                                                Surface(
+                                                    onClick = { showCommandSearch = true },
+                                                    shape = RoundedCornerShape(PocketPilotThemeTokens.radii.input),
+                                                    color = colors.elevatedSurface,
+                                                    border = BorderStroke(1.dp, colors.cardBorder),
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.Search,
+                                                            contentDescription = "Search transactions, accounts, bills",
+                                                            tint = colors.textMuted,
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                        Text(
+                                                            text = "Search transactions, accounts, bills…",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = colors.textMuted,
+                                                        )
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = colors.deepSurface,
+                                                            border = BorderStroke(1.dp, colors.cardBorder),
+                                                        ) {
+                                                            Text(
+                                                                text = "Ctrl + K",
+                                                                style = PocketPilotThemeTokens.numeric.label,
+                                                                color = colors.textMuted,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.width(6.dp))
                                                 SyncStatusIndicator(
                                                     state = syncDisplayState,
                                                     pendingCount = syncOperations.count { it.status == SyncOpStatus.PENDING },
-                                                    onClick = { selectedDestination = PocketPilotDestination.SECURITY },
+                                                    onClick = { navigateTo(PocketPilotDestination.SECURITY) },
                                                 )
                                                 NotificationBadge(
                                                     unreadCount = unreadNotificationsCount,
-                                                    onClick = { selectedDestination = PocketPilotDestination.NOTIFICATIONS },
+                                                    onClick = { navigateTo(PocketPilotDestination.NOTIFICATIONS) },
                                                 )
                                                 ProfileInitialsPill(
                                                     profileName = userSettings.profileName,
-                                                    onClick = { selectedDestination = PocketPilotDestination.SETTINGS },
+                                                    onClick = { navigateTo(PocketPilotDestination.SETTINGS) },
                                                 )
+                                                Spacer(modifier = Modifier.width(4.dp))
                                                 PrimaryButton(
                                                     text = "+ Transaction",
-                                                    onClick = { selectedDestination = PocketPilotDestination.TRANSACTIONS },
+                                                    onClick = {
+                                                        if (accounts.any { !it.isArchived } && categories.isNotEmpty()) {
+                                                            quickEntryKind = TransactionKind.EXPENSE
+                                                        } else {
+                                                            navigateTo(PocketPilotDestination.TRANSACTIONS)
+                                                        }
+                                                    },
                                                 )
                                             },
                                         )
@@ -551,7 +778,7 @@ fun PocketPilotApp() {
                                     PocketPilotDestination.entries.filter { it.isPrimaryBottomNav }.forEach { dest ->
                                         NavigationRailItem(
                                             selected = selectedDestination == dest,
-                                            onClick = { selectedDestination = dest },
+                                            onClick = { navigateTo(dest) },
                                             icon = { Icon(dest.icon, contentDescription = dest.compactLabel) },
                                             label = { Text(dest.compactLabel) },
                                             colors = NavigationRailItemDefaults.colors(
@@ -573,12 +800,12 @@ fun PocketPilotApp() {
                                                 SyncStatusIndicator(state = syncDisplayState)
                                                 NotificationBadge(
                                                     unreadCount = unreadNotificationsCount,
-                                                    onClick = { selectedDestination = PocketPilotDestination.NOTIFICATIONS },
+                                                    onClick = { navigateTo(PocketPilotDestination.NOTIFICATIONS) },
                                                 )
                                                 PocketIconButton(
                                                     icon = if (darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
                                                     contentDescription = "Toggle theme",
-                                                    onClick = { darkTheme = !darkTheme },
+                                                    onClick = { onSetDarkTheme(!darkTheme) },
                                                 )
                                             },
                                         )
@@ -586,7 +813,13 @@ fun PocketPilotApp() {
                                     floatingActionButton = {
                                         PocketFab(
                                             text = "Add",
-                                            onClick = { selectedDestination = PocketPilotDestination.TRANSACTIONS },
+                                            onClick = {
+                                                if (accounts.any { !it.isArchived } && categories.isNotEmpty()) {
+                                                    quickEntryKind = TransactionKind.EXPENSE
+                                                } else {
+                                                    navigateTo(PocketPilotDestination.TRANSACTIONS)
+                                                }
+                                            },
                                         )
                                     },
                                 ) { innerPadding ->
@@ -600,6 +833,7 @@ fun PocketPilotApp() {
                         else -> {
                             Scaffold(
                                 containerColor = colors.midnightBackground,
+                                contentWindowInsets = WindowInsets.safeDrawing,
                                 snackbarHost = { SnackbarHost(snackbarHostState) { PocketSnackbar(it) } },
                                 topBar = {
                                     TopAppBar(
@@ -607,56 +841,48 @@ fun PocketPilotApp() {
                                             containerColor = colors.deepSurface,
                                             titleContentColor = colors.textPrimary,
                                         ),
-                                        title = {
-                                            Column {
-                                                Text(selectedDestination.label, style = MaterialTheme.typography.titleLarge)
-                                                if (userSettings.demoModeEnabled) {
-                                                    Text("DEMO DATA", style = MaterialTheme.typography.labelSmall, color = colors.warningAmber)
+                                        navigationIcon = {
+                                            if (!selectedDestination.isPrimaryBottomNav && navBackStack.size > 1) {
+                                                IconButton(onClick = { navigateBack() }) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                                        contentDescription = "Back",
+                                                        tint = colors.textPrimary,
+                                                    )
+                                                }
+                                            } else {
+                                                Box(modifier = Modifier.padding(start = 12.dp, end = 4.dp)) {
+                                                    PocketPilotBrandMark(size = 32.dp)
                                                 }
                                             }
+                                        },
+                                        title = {
+                                            Text(
+                                                text = selectedDestination.label,
+                                                style = MaterialTheme.typography.titleLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         },
                                         actions = {
                                             NotificationBadge(
                                                 unreadCount = unreadNotificationsCount,
-                                                onClick = { selectedDestination = PocketPilotDestination.NOTIFICATIONS },
+                                                onClick = { navigateTo(PocketPilotDestination.NOTIFICATIONS) },
                                             )
                                             PocketIconButton(
                                                 icon = if (darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
                                                 contentDescription = "Toggle theme",
-                                                onClick = { darkTheme = !darkTheme },
+                                                onClick = { onSetDarkTheme(!darkTheme) },
                                             )
                                         },
                                     )
                                 },
-                                floatingActionButton = {
-                                    if (selectedDestination == PocketPilotDestination.HOME || selectedDestination == PocketPilotDestination.TRANSACTIONS) {
-                                        PocketFab(
-                                            text = null,
-                                            contentDescription = "Add transaction",
-                                            onClick = { selectedDestination = PocketPilotDestination.TRANSACTIONS },
-                                        )
-                                    }
-                                },
                                 bottomBar = {
-                                    NavigationBar(containerColor = colors.deepSurface) {
-                                        PocketPilotDestination.entries
-                                            .filter { it.isPrimaryBottomNav }
-                                            .forEach { dest ->
-                                                NavigationBarItem(
-                                                    selected = selectedDestination == dest,
-                                                    onClick = { selectedDestination = dest },
-                                                    icon = { Icon(dest.icon, contentDescription = dest.compactLabel) },
-                                                    label = { Text(dest.compactLabel, maxLines = 1) },
-                                                    colors = NavigationBarItemDefaults.colors(
-                                                        selectedIconColor = colors.emeraldAccent,
-                                                        selectedTextColor = colors.emeraldAccent,
-                                                        indicatorColor = colors.emeraldContainer,
-                                                        unselectedIconColor = colors.textMuted,
-                                                        unselectedTextColor = colors.textMuted,
-                                                    ),
-                                                )
-                                            }
-                                    }
+                                    PocketFloatingNavBar(
+                                        destinations = PocketPilotDestination.entries.filter { it.isPrimaryBottomNav },
+                                        selected = selectedDestination,
+                                        onSelect = navigateTo,
+                                    )
                                 },
                             ) { innerPadding ->
                                 Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
@@ -665,6 +891,63 @@ fun PocketPilotApp() {
                             }
                         }
                     }
+
+                    if (showCommandSearch) {
+                        PocketCommandSearchDialog(
+                            accounts = accounts,
+                            transactions = allTransactions,
+                            bills = bills,
+                            onNavigate = navigateTo,
+                            onDismiss = { showCommandSearch = false },
+                        )
+                    }
+
+                    val activeQuickKind = quickEntryKind
+                    if (activeQuickKind != null) {
+                        PocketQuickCalculatorSheet(
+                            initialKind = activeQuickKind,
+                            currency = activeCurrency,
+                            accounts = accounts.filter { !it.isArchived },
+                            categories = categories,
+                            onSave = { accountId, categoryId, kind, amount, title ->
+                                quickEntryKind = null
+                                appScope.launch {
+                                    try {
+                                        repo.addTransaction(
+                                            accountId = accountId,
+                                            categoryId = categoryId,
+                                            subcategory = null,
+                                            kind = kind,
+                                            amount = amount,
+                                            title = title,
+                                            notes = "",
+                                            tags = emptyList(),
+                                            occurredAtEpochMs = Clock.System.now().toEpochMilliseconds(),
+                                        )
+                                        val prefix = if (kind == TransactionKind.INCOME) "+" else "-"
+                                        successRevealData = "$prefix${amount.format()}" to "Saved • $title"
+                                    } catch (e: Throwable) {
+                                        snackbarHostState.showSnackbar(e.message ?: "Failed to save transaction")
+                                    }
+                                }
+                            },
+                            onDismiss = { quickEntryKind = null },
+                        )
+                    }
+
+                    val reveal = successRevealData
+                    if (reveal != null) {
+                        PocketSuccessRevealOverlay(
+                            amountText = reveal.first,
+                            subtitle = reveal.second,
+                            onDismiss = { successRevealData = null },
+                        )
+                    }
+
+                    ThemeTransitionOverlay(
+                        triggerKey = themeTransitionKey,
+                        targetDark = darkTheme,
+                    )
                 }
             }
         }
@@ -701,18 +984,23 @@ private fun SidebarNavigation(
     selected: PocketPilotDestination,
     expanded: Boolean,
     darkTheme: Boolean,
+    ambientMode: AmbientMode,
     unreadNotificationsCount: Int,
     onSelect: (PocketPilotDestination) -> Unit,
     onToggleExpand: () -> Unit,
     onToggleTheme: () -> Unit,
+    onToggleSnowGlobe: (Boolean) -> Unit,
 ) {
     val colors = PocketPilotThemeTokens.colors
+    val motion = PocketPilotThemeTokens.motion
     val sidebarDestinations = PocketPilotDestination.entries.filter { it != PocketPilotDestination.MORE }
     Surface(
         modifier = Modifier
             .fillMaxHeight()
             .width(if (expanded) 244.dp else 76.dp)
-            .animateContentSize(),
+            .animateContentSize(
+                animationSpec = if (motion.reducedMotion) tween(0) else spring(stiffness = Spring.StiffnessMediumLow),
+            ),
         color = colors.deepSurface,
     ) {
         Column(
@@ -726,18 +1014,9 @@ private fun SidebarNavigation(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (expanded) {
-                        Column {
-                            Text(
-                                text = "PocketPilot AI",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = colors.emeraldAccent,
-                            )
-                            Text(
-                                text = "Quiet Confidence OS",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textMuted,
-                            )
-                        }
+                        PocketPilotBrandHeader(showTagline = true, markSize = 34.dp)
+                    } else {
+                        PocketPilotBrandMark(size = 32.dp)
                     }
                     IconButton(onClick = onToggleExpand, modifier = Modifier.size(36.dp)) {
                         Icon(
@@ -754,11 +1033,20 @@ private fun SidebarNavigation(
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(sidebarDestinations, key = { it.name }) { dest ->
                         val isSelected = dest == selected
+                        val itemInteraction = remember { MutableInteractionSource() }
+                        val bgColor by animateColorAsState(
+                            targetValue = if (isSelected) colors.emeraldContainer else colors.deepSurface,
+                            animationSpec = tween(durationMillis = motion.stateTransitionMs),
+                        )
                         Surface(
                             onClick = { onSelect(dest) },
+                            interactionSource = itemInteraction,
                             shape = RoundedCornerShape(PocketPilotThemeTokens.radii.input),
-                            color = if (isSelected) colors.emeraldContainer else colors.deepSurface,
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(PocketPilotThemeTokens.radii.input)),
+                            color = bgColor,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pocketSpringPress(itemInteraction, pressedScale = 0.97f)
+                                .clip(RoundedCornerShape(PocketPilotThemeTokens.radii.input)),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -798,12 +1086,19 @@ private fun SidebarNavigation(
                 }
             }
 
-            Surface(
-                onClick = onToggleTheme,
-                shape = RoundedCornerShape(PocketPilotThemeTokens.radii.input),
-                color = colors.elevatedSurface,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (expanded) {
+                    PocketSnowGlobeWidget(
+                        ambientMode = ambientMode,
+                        onToggleSnowGlobe = onToggleSnowGlobe,
+                    )
+                }
+                Surface(
+                    onClick = onToggleTheme,
+                    shape = RoundedCornerShape(PocketPilotThemeTokens.radii.input),
+                    color = colors.elevatedSurface,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -824,6 +1119,7 @@ private fun SidebarNavigation(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -831,8 +1127,11 @@ private fun SidebarNavigation(
 @Composable
 private fun DestinationContent(
     destination: PocketPilotDestination,
+    isWebExperience: Boolean,
     isWideLayout: Boolean,
     darkTheme: Boolean,
+    themeMode: AppThemeMode,
+    onThemeModeChange: (AppThemeMode) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
     userSettings: UserProfileSettingsState,
     dashboardState: DashboardUiState,
@@ -874,18 +1173,35 @@ private fun DestinationContent(
     syncOperations: List<SyncOperationItem>,
     syncConflicts: List<SyncConflictItem>,
     onLockNow: () -> Unit,
+    onQuickEntry: (TransactionKind) -> Unit,
     onNavigate: (PocketPilotDestination) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     when (destination) {
-        PocketPilotDestination.HOME -> DashboardScreen(
+        PocketPilotDestination.HOME -> if (isWebExperience) {
+            WebDashboardScreen(
+                state = dashboardState,
+                accounts = accounts.filter { !it.isArchived },
+                onToggleSensitive = dashboardViewModel::toggleSensitiveVisibility,
+                onQuickAddExpense = { onQuickEntry(TransactionKind.EXPENSE) },
+                onQuickAddIncome = { onQuickEntry(TransactionKind.INCOME) },
+                onOpenAnalytics = { onNavigate(PocketPilotDestination.ANALYTICS) },
+                onOpenBills = { onNavigate(PocketPilotDestination.BILLS) },
+                onOpenGoals = { onNavigate(PocketPilotDestination.SAVINGS_GOALS) },
+                onOpenBudgets = { onNavigate(PocketPilotDestination.BUDGETS) },
+                onOpenAi = { onNavigate(PocketPilotDestination.AI_ASSISTANT) },
+                onOpenAccounts = { onNavigate(PocketPilotDestination.ACCOUNTS) },
+            )
+        } else {
+            DashboardScreen(
             state = dashboardState,
+            accounts = accounts.filter { !it.isArchived },
             isWideLayout = isWideLayout,
             onToggleSensitive = dashboardViewModel::toggleSensitiveVisibility,
             onToggleCustomize = dashboardViewModel::toggleWidgetCustomization,
             onToggleWidget = dashboardViewModel::setWidgetVisible,
-            onQuickAddExpense = { onNavigate(PocketPilotDestination.TRANSACTIONS) },
-            onQuickAddIncome = { onNavigate(PocketPilotDestination.TRANSACTIONS) },
+            onQuickAddExpense = { onQuickEntry(TransactionKind.EXPENSE) },
+            onQuickAddIncome = { onQuickEntry(TransactionKind.INCOME) },
             onQuickTransfer = { onNavigate(PocketPilotDestination.ACCOUNTS) },
             onQuickViewAccounts = { onNavigate(PocketPilotDestination.ACCOUNTS) },
             onQuickImportCsv = { onNavigate(PocketPilotDestination.CSV_IMPORT) },
@@ -904,6 +1220,7 @@ private fun DestinationContent(
                 }
             },
         )
+        }
 
         PocketPilotDestination.MORE -> MoreDestinationsScreen(
             unreadNotificationsCount = unreadNotificationsCount,
@@ -937,6 +1254,8 @@ private fun DestinationContent(
         PocketPilotDestination.SETTINGS -> SettingsScreen(
             settings = userSettings,
             darkTheme = darkTheme,
+            themeMode = themeMode,
+            onThemeModeChange = onThemeModeChange,
             onToggleTheme = onToggleTheme,
             onSaveSettings = { updated -> repository.saveUserSettings(updated) },
             onEnableDemoWorkspace = { repository.seedDemoWorkspace() },
@@ -984,6 +1303,7 @@ private fun DestinationContent(
         PocketPilotDestination.BUDGETS -> BudgetsScreen(
             overview = budgetOverview,
             categories = categories,
+            transactions = transactions,
             repository = repository,
             isSensitiveHidden = dashboardState.isSensitiveHidden,
         )

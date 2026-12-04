@@ -40,13 +40,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pocketpilot.core.money.CurrencyCode
 import com.pocketpilot.core.money.Money
+import com.pocketpilot.core.ui.components.FilterBar
 import com.pocketpilot.core.ui.components.MetricBadge
 import com.pocketpilot.core.ui.components.PocketCard
 import com.pocketpilot.core.ui.components.PocketConfirmDialog
 import com.pocketpilot.core.ui.components.PocketEmptyState
+import com.pocketpilot.core.ui.components.PocketPageHeader
 import com.pocketpilot.core.ui.components.PocketPrimaryButton
 import com.pocketpilot.core.ui.components.PocketSecondaryButton
 import com.pocketpilot.core.ui.components.PocketTextField
+import com.pocketpilot.core.ui.components.PocketResponsivePage
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 import com.pocketpilot.data.repository.FinanceRepository
 import com.pocketpilot.domain.bills.BillDisplayStatus
@@ -114,52 +117,44 @@ fun BillsSubscriptionsScreen(
         ReminderPlanner.planReminders(bills, subscriptions, nowMs)
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    PocketResponsivePage(
+        modifier = modifier,
+        verticalSpacing = 12.dp,
     ) {
+        item(key = "header") {
+            PocketPageHeader(
+                title = "Bills & Subscriptions",
+                subtitle = "Upcoming due dates, recurring charges & reminders",
+            )
+        }
         item {
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text("Bills & Subscriptions", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-                    Text(
-                        "Reminders, payment history, and recurring commitments (no auto-debits)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textMuted,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (activeTab == BillsSectionTab.BILLS) {
-                        PocketPrimaryButton(text = "Add Bill", onClick = {
-                            editingBill = null
-                            showBillEditor = true
-                        })
-                    } else if (activeTab == BillsSectionTab.SUBSCRIPTIONS) {
-                        PocketPrimaryButton(text = "Add Subscription", onClick = {
-                            editingSub = null
-                            showSubEditor = true
-                        })
-                    }
-                }
-            }
+            FilterBar(
+                items = BillsSectionTab.entries.map { it.label to (activeTab == it) },
+                onSelect = { idx -> activeTab = BillsSectionTab.entries[idx] },
+            )
         }
 
-        item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BillsSectionTab.entries.forEach { tab ->
-                    FilterChip(
-                        selected = activeTab == tab,
-                        onClick = { activeTab = tab },
-                        label = { Text(tab.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = colors.emeraldContainer,
-                            selectedLabelColor = colors.emeraldAccent,
-                        ),
+        if ((activeTab == BillsSectionTab.BILLS && bills.isNotEmpty()) ||
+            (activeTab == BillsSectionTab.SUBSCRIPTIONS && subscriptions.isNotEmpty())
+        ) {
+            item {
+                if (activeTab == BillsSectionTab.BILLS) {
+                    PocketPrimaryButton(
+                        text = "+ Add Bill",
+                        onClick = {
+                            editingBill = null
+                            showBillEditor = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    PocketPrimaryButton(
+                        text = "+ Add Subscription",
+                        onClick = {
+                            editingSub = null
+                            showSubEditor = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
@@ -183,25 +178,17 @@ fun BillsSubscriptionsScreen(
                     )
                 }
                 item {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(
-                            selected = statusFilter == null,
-                            onClick = { statusFilter = null },
-                            label = { Text("All") },
-                        )
-                        listOf(
-                            BillDisplayStatus.OVERDUE,
-                            BillDisplayStatus.DUE_SOON,
-                            BillDisplayStatus.UPCOMING,
-                            BillDisplayStatus.PAID,
-                        ).forEach { st ->
-                            FilterChip(
-                                selected = statusFilter == st,
-                                onClick = { statusFilter = st },
-                                label = { Text(st.label) },
-                            )
-                        }
-                    }
+                    val statuses = listOf(
+                        null to "All",
+                        BillDisplayStatus.OVERDUE to BillDisplayStatus.OVERDUE.label,
+                        BillDisplayStatus.DUE_SOON to BillDisplayStatus.DUE_SOON.label,
+                        BillDisplayStatus.UPCOMING to BillDisplayStatus.UPCOMING.label,
+                        BillDisplayStatus.PAID to BillDisplayStatus.PAID.label,
+                    )
+                    FilterBar(
+                        items = statuses.map { (st, lbl) -> lbl to (statusFilter == st) },
+                        onSelect = { idx -> statusFilter = statuses[idx].first },
+                    )
                 }
 
                 val filteredBills = bills.filter { bill ->
@@ -240,35 +227,46 @@ fun BillsSubscriptionsScreen(
                             .toLocalDateTime(TimeZone.UTC).date.toString()
 
                         PocketCard(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(bill.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-                                        MetricBadge(text = status.label, containerColor = statusColor, contentColor = statusColor)
-                                        MetricBadge(text = bill.billType.label, containerColor = colors.infoBlue, contentColor = colors.infoBlue)
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            MetricBadge(text = status.label, containerColor = statusColor, contentColor = statusColor)
+                                            MetricBadge(text = bill.billType.label, containerColor = colors.infoBlue, contentColor = colors.infoBlue)
+                                        }
                                     }
                                     Text(
-                                        "Due $dueDate • ${bill.frequency.label}" +
-                                            (bill.accountName?.let { " • $it" } ?: "") +
-                                            (if (bill.providerReference.isNotBlank()) " • Ref: ${bill.providerReference}" else ""),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.textMuted,
-                                    )
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
                                         bill.amount.format(masked = isSensitiveHidden),
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        style = PocketPilotThemeTokens.numeric.title.copy(fontWeight = FontWeight.Bold),
                                         color = colors.textPrimary,
                                     )
-                                    Row {
-                                        if (!bill.isPaid && activeAccounts.isNotEmpty()) {
-                                            PocketSecondaryButton(text = "Mark Paid", onClick = { payingBill = bill })
-                                        }
+                                }
+                                Text(
+                                    "Due $dueDate • ${bill.frequency.label}" +
+                                        (bill.accountName?.let { " • $it" } ?: "") +
+                                        (if (bill.providerReference.isNotBlank()) " • Ref: ${bill.providerReference}" else ""),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textMuted,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (!bill.isPaid && activeAccounts.isNotEmpty()) {
+                                        PocketSecondaryButton(text = "Mark Paid", onClick = { payingBill = bill })
+                                    } else {
+                                        Spacer(modifier = Modifier)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         IconButton(onClick = {
                                             editingBill = bill
                                             showBillEditor = true

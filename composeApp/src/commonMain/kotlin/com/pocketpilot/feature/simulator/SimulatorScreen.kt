@@ -17,6 +17,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,8 +33,11 @@ import com.pocketpilot.core.money.Money
 import com.pocketpilot.core.ui.charts.CashFlowBarChart
 import com.pocketpilot.core.ui.components.MetricBadge
 import com.pocketpilot.core.ui.components.PocketCard
+import com.pocketpilot.core.ui.components.PocketPageHeader
 import com.pocketpilot.core.ui.components.PocketSecondaryButton
 import com.pocketpilot.core.ui.components.PocketTextField
+import com.pocketpilot.core.ui.components.PocketResponsivePage
+import com.pocketpilot.core.ui.motion.PocketPhysicsReveal
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 import com.pocketpilot.domain.goals.GoalContribution
 import com.pocketpilot.domain.goals.SavingsGoal
@@ -111,47 +116,29 @@ fun SimulatorScreen(
         }.getOrNull()
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    PocketResponsivePage(
+        modifier = modifier,
+        verticalSpacing = 14.dp,
     ) {
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text("What-If Simulator", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-            Text(
-                "Scenario calculator only — does not modify actual accounts or transactions",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.infoBlue,
-            )
-        }
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text("Financial What-If Simulator", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-                    Text(
-                        "Deterministic scenario estimates • Never modifies real financial records",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textMuted,
+        item(key = "header") {
+            PocketPageHeader(
+                title = "What-If Simulator",
+                subtitle = "Live projections — never modifies real records",
+                trailing = {
+                    PocketSecondaryButton(
+                        text = "Reset",
+                        onClick = {
+                            savingsMonthlyText = "25000"
+                            savingsTargetText = "150000"
+                            expensePctBps = 1_000
+                            incomeDropPctBps = 2_000
+                            purchaseText = "50000"
+                            emergencyMonths = 6
+                            goalContribText = "20000"
+                        },
                     )
-                }
-                PocketSecondaryButton(
-                    text = "Reset",
-                    onClick = {
-                        savingsMonthlyText = "25000"
-                        savingsTargetText = "150000"
-                        expensePctBps = 1_000
-                        incomeDropPctBps = 2_000
-                        purchaseText = "50000"
-                        emergencyMonths = 6
-                        goalContribText = "20000"
-                    },
-                )
-            }
+                },
+            )
         }
 
         item {
@@ -173,8 +160,25 @@ fun SimulatorScreen(
                 }
                 Spacer(modifier = Modifier.height(10.dp))
 
+                val sliderColors = SliderDefaults.colors(
+                    thumbColor = colors.emeraldAccent,
+                    activeTrackColor = colors.emeraldAccent,
+                    inactiveTrackColor = colors.secondarySurface,
+                )
+
                 when (selectedScenario) {
                     ScenarioType.MONTHLY_SAVINGS -> {
+                        val monthlyNum = savingsMonthlyText.toFloatOrNull()?.coerceIn(1_000f, 200_000f) ?: 25_000f
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Monthly Savings", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+                            Text("${currency.symbol}${monthlyNum.toInt()}", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.emeraldAccent)
+                        }
+                        Slider(
+                            value = monthlyNum,
+                            onValueChange = { savingsMonthlyText = (it / 1_000f).toInt().times(1_000).toString() },
+                            valueRange = 1_000f..200_000f,
+                            colors = sliderColors,
+                        )
                         PocketTextField(
                             value = savingsMonthlyText,
                             onValueChange = { savingsMonthlyText = it },
@@ -188,7 +192,17 @@ fun SimulatorScreen(
                         )
                     }
                     ScenarioType.EXPENSE_INCREASE -> {
-                        Text("Expense Increase %", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Expense Increase %", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+                            Text("+${expensePctBps / 100}%", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.expenseCoral)
+                        }
+                        Slider(
+                            value = (expensePctBps / 100).toFloat(),
+                            onValueChange = { expensePctBps = it.toInt() * 100 },
+                            valueRange = 5f..50f,
+                            steps = 8,
+                            colors = sliderColors,
+                        )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(500 to "5%", 1_000 to "10%", 2_000 to "20%", 3_000 to "30%").forEach { (bps, lbl) ->
                                 FilterChip(
@@ -200,7 +214,17 @@ fun SimulatorScreen(
                         }
                     }
                     ScenarioType.INCOME_REDUCTION -> {
-                        Text("Income Reduction %", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Income Reduction %", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+                            Text("-${incomeDropPctBps / 100}%", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.warningAmber)
+                        }
+                        Slider(
+                            value = (incomeDropPctBps / 100).toFloat(),
+                            onValueChange = { incomeDropPctBps = it.toInt() * 100 },
+                            valueRange = 5f..60f,
+                            steps = 10,
+                            colors = sliderColors,
+                        )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(1_000 to "10%", 2_000 to "20%", 3_000 to "30%", 5_000 to "50%").forEach { (bps, lbl) ->
                                 FilterChip(
@@ -219,7 +243,17 @@ fun SimulatorScreen(
                         )
                     }
                     ScenarioType.EMERGENCY_FUND -> {
-                        Text("Target Months of Expenses", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Target Months of Expenses", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+                            Text("$emergencyMonths Months", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = colors.emeraldAccent)
+                        }
+                        Slider(
+                            value = emergencyMonths.toFloat(),
+                            onValueChange = { emergencyMonths = it.toInt().coerceIn(1, 24) },
+                            valueRange = 1f..24f,
+                            steps = 22,
+                            colors = sliderColors,
+                        )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(3, 6, 9, 12).forEach { m ->
                                 FilterChip(

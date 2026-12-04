@@ -1,6 +1,9 @@
 package com.pocketpilot.feature.wellness
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,20 +12,29 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.pocketpilot.core.ui.charts.GoalProgressBar
+import com.pocketpilot.core.ui.charts.RadialScoreGauge
 import com.pocketpilot.core.ui.components.MetricBadge
 import com.pocketpilot.core.ui.components.PocketCard
+import com.pocketpilot.core.ui.components.PocketPageHeader
+import com.pocketpilot.core.ui.components.PocketResponsivePage
+import com.pocketpilot.core.ui.motion.PocketAnimatedProgressBar
+import com.pocketpilot.core.ui.motion.PocketPhysicsReveal
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 import com.pocketpilot.domain.wellness.WellnessReport
 
@@ -33,54 +45,85 @@ fun WellnessScreen(
 ) {
     val colors = PocketPilotThemeTokens.colors
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    PocketResponsivePage(
+        modifier = modifier,
+        verticalSpacing = 14.dp,
     ) {
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text("Financial Wellness", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-            Text(
-                "Explainable habit score, milestones, and saving challenges (not an official credit score)",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.textMuted,
+        item(key = "header") {
+            PocketPageHeader(
+                title = "Financial Wellness",
+                subtitle = "Explainable habit score & saving challenges",
             )
         }
 
-        item {
-            PocketCard(
-                containerColor = colors.elevatedSurface,
-                borderColor = colors.emeraldAccent.copy(alpha = 0.5f),
+        item(key = "hero") {
+            PocketPhysicsReveal(index = 1) {
+                val heroGradient = Brush.linearGradient(
+                colors = listOf(Color(0xFF071F15), Color(0xFF0E3E2A), Color(0xFF165B3E)),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(heroGradient)
+                    .padding(20.dp),
             ) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column {
-                        Text("Habit Wellness Indicator", style = MaterialTheme.typography.labelMedium, color = colors.textMuted)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = "${report.totalScore} / 100",
-                            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
-                            color = colors.emeraldAccent,
+                            text = "HABIT WELLNESS SCORE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f),
                         )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                        ) {
+                            Text(
+                                text = "LVL ${1 + report.totalScore / 20} • ${report.bandLabel}",
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color(0xFF4CE88A),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
-                    MetricBadge(
-                        text = report.bandLabel,
-                        containerColor = colors.emeraldAccent,
-                        contentColor = colors.emeraldAccent,
+
+                    RadialScoreGauge(
+                        progressFraction = report.totalScore / 100f,
+                        centerValue = "${report.totalScore}",
+                        centerLabel = "of 100",
+                        accentColor = Color(0xFF4CE88A),
+                        trackColor = Color.White.copy(alpha = 0.14f),
+                        textColor = Color.White,
+                        subtitleColor = Color.White.copy(alpha = 0.74f),
+                        size = 156.dp,
+                    )
+
+                    Text(
+                        text = "Calculated live from your budgets, savings rate & goals",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.76f),
                     )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                GoalProgressBar(progressFraction = report.totalScore / 100f, accentColor = colors.emeraldAccent)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(report.disclaimer, style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+            }
             }
         }
 
-        item {
-            PocketCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Score Breakdown (Transparent Factors)", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+        item(key = "breakdown") {
+            PocketPhysicsReveal(index = 2) {
+                PocketCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Score Breakdown", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                 Spacer(modifier = Modifier.height(10.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     report.factors.forEach { factor ->
@@ -93,20 +136,22 @@ fun WellnessScreen(
                                     color = colors.emeraldAccent,
                                 )
                             }
-                            GoalProgressBar(
-                                progressFraction = factor.score.toFloat() / factor.maxScore.toFloat(),
-                                accentColor = colors.infoBlue,
+                            PocketAnimatedProgressBar(
+                                progress = factor.score.toFloat() / factor.maxScore.toFloat(),
+                                color = colors.emeraldAccent,
                             )
                             Text(factor.explanation, style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
                         }
                     }
                 }
             }
+            }
         }
 
-        item {
-            PocketCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Monthly Saving Challenges", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+        item(key = "challenges") {
+            PocketPhysicsReveal(index = 3) {
+                PocketCard(modifier = Modifier.fillMaxWidth()) {
+                    Text("Monthly Saving Challenges", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                 Spacer(modifier = Modifier.height(10.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     report.challenges.forEach { challenge ->
@@ -115,13 +160,14 @@ fun WellnessScreen(
                                 Text(challenge.title, style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary)
                                 Text(challenge.statusLabel, style = MaterialTheme.typography.labelMedium, color = colors.emeraldAccent)
                             }
-                            GoalProgressBar(
-                                progressFraction = challenge.progressPercent / 100f,
-                                accentColor = colors.emeraldAccent,
+                            PocketAnimatedProgressBar(
+                                progress = challenge.progressPercent / 100f,
+                                color = colors.emeraldAccent,
                             )
                         }
                     }
                 }
+            }
             }
         }
 

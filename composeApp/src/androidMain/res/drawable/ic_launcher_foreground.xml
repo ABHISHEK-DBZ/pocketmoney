@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Cream 'P' mark centered inside 66dp safe zone -->
+    <path
+        android:fillColor="#F5F3EB"
+        android:pathData="M34,76 L41,34 C41.5,31.5 43.2,30 45.8,30 L59,30 C69.5,30 75.5,35.5 74.2,44.5 C73,53 66,58.5 55.5,58.5 L46.5,58.5 L44.2,76 Z M48.2,49.5 L55.2,49.5 C60.5,49.5 63.6,47.2 64.2,43.2 C64.7,39.5 62.2,37.5 57.2,37.5 L50.2,37.5 Z" />
+    <!-- Leaf accent curving across the stem -->
+    <path
+        android:fillColor="#74B843"
+        android:pathData="M35.5,67 C37,55 45,45.5 59.5,45 C56.5,55 47.5,60.5 39,62.5 C37.4,63.8 36.2,65.3 35.5,67 Z" />
+    <!-- Three ascending growth bars -->
+    <path
+        android:fillColor="#B5C982"
+        android:pathData="M58,69 C58,67.3 59.3,66 61,66 L63,66 C64.7,66 66,67.3 66,69 L66,74 C66,75.1 65.1,76 64,76 L60,76 C58.9,76 58,75.1 58,74 Z" />
+    <path
+        android:fillColor="#9BC55E"
+        android:pathData="M67.5,64 C67.5,62.3 68.8,61 70.5,61 L72.5,61 C74.2,61 75.5,62.3 75.5,64 L75.5,74 C75.5,75.1 74.6,76 73.5,76 L69.5,76 C68.4,76 67.5,75.1 67.5,74 Z" />
+    <path
+        android:fillColor="#82C341"
+        android:pathData="M77,58 C77,56.3 78.3,55 80,55 L82,55 C83.7,55 85,56.3 85,58 L85,74 C85,75.1 84.1,76 83,76 L79,76 C77.9,76 77,75.1 77,74 Z" />
+</vector>

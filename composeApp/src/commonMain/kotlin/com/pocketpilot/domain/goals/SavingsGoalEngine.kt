@@ -14,9 +14,12 @@ enum class GoalTemplate(
     val suggestedTargetMajor: Long,
 ) {
     EMERGENCY_FUND("Emergency Fund", "Emergency Fund (6 Months)", "Liquid safety net for unexpected expenses", 300_000L),
-    LAPTOP("Laptop / Gear", "Workstation Laptop", "Upgrade work machine without taking debt", 110_000L),
+    LAPTOP("New Laptop", "Workstation Laptop", "Upgrade work machine without taking debt", 110_000L),
+    PHONE("New Phone", "Smartphone Upgrade", "Dedicated fund for next phone upgrade", 65_000L),
     EDUCATION("Education", "Course & Certification", "Upskilling and learning fund", 50_000L),
     TRAVEL("Travel", "Annual Trip", "Planned travel & flights fund", 75_000L),
+    CAR("New Car", "Vehicle Fund", "Down payment or car purchase fund", 500_000L),
+    HOUSE("House", "Home Down Payment", "Long-term housing reserve", 1_500_000L),
     CUSTOM("Custom", "", "", 25_000L);
 
     companion object {

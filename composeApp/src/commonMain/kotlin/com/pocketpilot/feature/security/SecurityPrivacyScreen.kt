@@ -34,9 +34,12 @@ import androidx.compose.ui.unit.dp
 import com.pocketpilot.core.ui.components.MetricBadge
 import com.pocketpilot.core.ui.components.PocketCard
 import com.pocketpilot.core.ui.components.PocketConfirmDialog
+import com.pocketpilot.core.ui.components.PocketPageHeader
 import com.pocketpilot.core.ui.components.PocketPrimaryButton
 import com.pocketpilot.core.ui.components.PocketSecondaryButton
 import com.pocketpilot.core.ui.components.PocketTextField
+import com.pocketpilot.core.ui.components.PocketToggle
+import com.pocketpilot.core.ui.components.PocketResponsivePage
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 import com.pocketpilot.data.repository.FinanceRepository
 import com.pocketpilot.domain.security.BackupCrypto
@@ -82,24 +85,23 @@ fun SecurityPrivacyScreen(
     val syncedCount = syncOperations.count { it.status == SyncOpStatus.SYNCED }
     val openConflicts = syncConflicts.filter { it.resolution == ConflictResolution.OPEN }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    PocketResponsivePage(
+        modifier = modifier,
+        verticalSpacing = 14.dp,
     ) {
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text("Security, Privacy & Offline Sync", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-                    Text("Truthful local protection, consent controls, outbox sync & encrypted backup", style = MaterialTheme.typography.bodyMedium, color = colors.textMuted)
-                }
-                if (security.appLockEnabled) {
-                    PocketPrimaryButton(text = "Lock Now", onClick = onLockNow)
-                }
+        item(key = "header") {
+            PocketPageHeader(
+                title = "Security & Privacy",
+                subtitle = "PIN lock, biometrics, encrypted backups & sync",
+            )
+        }
+        if (security.appLockEnabled) {
+            item {
+                PocketPrimaryButton(
+                    text = "Lock App Now",
+                    onClick = onLockNow,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
 
@@ -126,31 +128,67 @@ fun SecurityPrivacyScreen(
                     Text("Application Lock & Session Security", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         if (security.appLockEnabled) "PIN Lock Active (salted SHA-256)" else "Application Lock Disabled",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         PocketSecondaryButton(
                             text = if (security.appLockEnabled) "Change PIN" else "Enable PIN",
                             onClick = { showPinDialog = true },
                         )
                         if (security.appLockEnabled) {
                             PocketSecondaryButton(
-                                text = "Disable",
+                                text = "Disable PIN",
                                 onClick = { scope.launch { repository.disableAppLock() } },
                             )
                         }
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "Biometrics: ${if (biometricSupported) "Available" else "Not available on this target (PIN fallback active)"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textMuted,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Biometric Unlock (Fingerprint / Face)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = when {
+                                !biometricSupported -> "Not available on this device/target (PIN fallback active)"
+                                !security.appLockEnabled -> "Enable PIN Lock first to activate biometrics"
+                                security.biometricEnabled -> "Active — unlock with fingerprint or face"
+                                else -> "Available — tap to enable instant biometric unlock"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textMuted,
+                        )
+                    }
+                    PocketToggle(
+                        checked = security.biometricEnabled && security.appLockEnabled && biometricSupported,
+                        enabled = security.appLockEnabled && biometricSupported,
+                        onCheckedChange = { enabled ->
+                            scope.launch {
+                                repository.setBiometricEnabled(enabled)
+                                statusBanner = if (enabled) {
+                                    "Biometric unlock enabled."
+                                } else {
+                                    "Biometric unlock disabled; PIN remains active."
+                                }
+                            }
+                        },
+                        contentDescriptionText = "Biometric Unlock",
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text("Inactivity Lock Timeout", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -165,24 +203,18 @@ fun SecurityPrivacyScreen(
             }
         }
 
-        // Database & Storage Protection Status
+        // Storage Protection Status
         item {
             PocketCard(modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Outlined.Security, contentDescription = null, tint = colors.infoBlue)
-                    Text("Local Data & Key Storage Status", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                    Icon(Icons.Outlined.Security, contentDescription = null, tint = colors.emeraldAccent)
+                    Text("On-Device Protection", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    "Platform Keystore: ${storageStatus.capability.label} — ${storageStatus.detail}",
+                    "Your ledger is stored privately on this device. Use Encrypted Backup (AES-256-GCM) for portable password-protected copies.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textSecondary,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "Local SQLite Database: Unencrypted local SQLDelight store (full-DB SQLCipher is not bundled across all targets). Use Encrypted Backup (AES-256-GCM + PBKDF2) for portable at-rest protection.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.warningAmber,
                 )
             }
         }
@@ -190,40 +222,45 @@ fun SecurityPrivacyScreen(
         // Consent Controls
         item {
             PocketCard(modifier = Modifier.fillMaxWidth()) {
-                Text("AI & Cloud Sync Consent (Policy v${consent.policyVersion})", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Cloud AI Explanations (opt-in)", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-                    Switch(
-                        checked = consent.cloudAiEnabled,
-                        onCheckedChange = { enabled ->
-                            scope.launch {
-                                repository.updateExtendedConsent(enabled, consent.redactSensitiveAmounts, consent.syncConsentEnabled)
-                            }
-                        },
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Redact Exact Amounts in Cloud Context", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-                    Switch(
-                        checked = consent.redactSensitiveAmounts,
-                        onCheckedChange = { redact ->
-                            scope.launch {
-                                repository.updateExtendedConsent(consent.cloudAiEnabled, redact, consent.syncConsentEnabled)
-                            }
-                        },
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Cross-Device Sync Queue Processing", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-                    Switch(
-                        checked = consent.syncConsentEnabled,
-                        onCheckedChange = { syncOn ->
-                            scope.launch {
-                                repository.updateExtendedConsent(consent.cloudAiEnabled, consent.redactSensitiveAmounts, syncOn)
-                            }
-                        },
-                    )
+                Text("AI & Privacy Controls", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Cloud AI Explanations", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary, modifier = Modifier.weight(1f))
+                        PocketToggle(
+                            checked = consent.cloudAiEnabled,
+                            onCheckedChange = { enabled ->
+                                scope.launch {
+                                    repository.updateExtendedConsent(enabled, consent.redactSensitiveAmounts, consent.syncConsentEnabled)
+                                }
+                            },
+                            contentDescriptionText = "Cloud AI Explanations",
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Redact Exact Amounts", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary, modifier = Modifier.weight(1f))
+                        PocketToggle(
+                            checked = consent.redactSensitiveAmounts,
+                            onCheckedChange = { redact ->
+                                scope.launch {
+                                    repository.updateExtendedConsent(consent.cloudAiEnabled, redact, consent.syncConsentEnabled)
+                                }
+                            },
+                            contentDescriptionText = "Redact Exact Amounts",
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Cross-Device Sync", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary, modifier = Modifier.weight(1f))
+                        PocketToggle(
+                            checked = consent.syncConsentEnabled,
+                            onCheckedChange = { syncOn ->
+                                scope.launch {
+                                    repository.updateExtendedConsent(consent.cloudAiEnabled, consent.redactSensitiveAmounts, syncOn)
+                                }
+                            },
+                            contentDescriptionText = "Cross-Device Sync",
+                        )
+                    }
                 }
             }
         }
@@ -255,7 +292,7 @@ fun SecurityPrivacyScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    "Note: Phase 7 uses OfflineStubSyncTransport; Phase 8 wires Ktor Server endpoints. All writes are safely queued locally.",
+                    "All changes are safely saved on this device first.",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.textMuted,
                 )

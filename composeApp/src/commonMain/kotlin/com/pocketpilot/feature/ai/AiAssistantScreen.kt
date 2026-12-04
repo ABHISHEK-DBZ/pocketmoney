@@ -1,6 +1,7 @@
 package com.pocketpilot.feature.ai
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -41,6 +43,7 @@ import com.pocketpilot.core.ui.components.PocketCard
 import com.pocketpilot.core.ui.components.PocketConfirmDialog
 import com.pocketpilot.core.ui.components.PocketEmptyState
 import com.pocketpilot.core.ui.components.PocketLoadingState
+import com.pocketpilot.core.ui.components.PocketPageHeader
 import com.pocketpilot.core.ui.components.PocketPrimaryButton
 import com.pocketpilot.core.ui.components.PocketSecondaryButton
 import com.pocketpilot.core.ui.components.PocketTextField
@@ -97,31 +100,22 @@ fun AiAssistantScreen(
         }
     }
 
-    Column(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-    ) {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier.widthIn(max = 1120.dp).fillMaxSize().padding(horizontal = 16.dp),
+        ) {
         Spacer(modifier = Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("PocketPilot AI Assistant", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MetricBadge(
-                        text = if (consent.cloudAiEnabled) "Cloud Consented + Local Fallback" else "Offline Local Mode (Default)",
-                        containerColor = if (consent.cloudAiEnabled) colors.infoBlue else colors.emeraldAccent,
-                        contentColor = if (consent.cloudAiEnabled) colors.infoBlue else colors.emeraldAccent,
-                    )
-                    MetricBadge(
-                        text = "Read-Only",
-                        containerColor = colors.textMuted,
-                        contentColor = colors.textMuted,
-                    )
-                }
-            }
-            Row {
+            MetricBadge(
+                text = if (consent.cloudAiEnabled) "Private AI • Cloud + Local" else "Private AI • On-Device",
+                containerColor = colors.emeraldAccent,
+                contentColor = colors.emeraldAccent,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 PocketSecondaryButton(text = "Privacy", onClick = { showPrivacyDialog = true })
                 IconButton(onClick = { showClearConfirm = true }, enabled = messages.isNotEmpty()) {
                     Icon(Icons.Outlined.DeleteOutline, contentDescription = "Clear history", tint = colors.textMuted)
@@ -169,7 +163,7 @@ fun AiAssistantScreen(
                     PocketCard(
                         containerColor = if (isUser) colors.emeraldContainer else colors.deepSurface,
                         borderColor = if (isUser) colors.emeraldAccent.copy(alpha = 0.5f) else colors.cardBorder,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().animateItem(),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -250,7 +244,7 @@ fun AiAssistantScreen(
             PocketTextField(
                 value = inputQuery,
                 onValueChange = { inputQuery = it },
-                label = "Ask about spending, budgets, affordability, or goals",
+                label = "Ask PocketPilot AI…",
                 modifier = Modifier.weight(1f),
             )
             PocketPrimaryButton(
@@ -258,6 +252,7 @@ fun AiAssistantScreen(
                 enabled = inputQuery.isNotBlank() && !isThinking,
                 onClick = { submitQuestion(inputQuery) },
             )
+        }
         }
     }
 

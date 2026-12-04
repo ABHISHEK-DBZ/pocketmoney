@@ -1,9 +1,13 @@
 package com.pocketpilot.core.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -44,10 +48,10 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 enum class AmbientMode(val label: String, val description: String) {
-    OFF("Off", "Static Quiet Confidence surface"),
-    CALM_AMBIENT("Calm Ambient", "Soft slow forest gradient"),
-    SNOW_GLOBE("Snow Globe", "Fine gentle drifting particles"),
-    STUDY_FOCUS("Study / Focus", "Restrained flowing atmospheric waves"),
+    OFF("Off", "Clean static surface with zero background motion"),
+    CALM_AMBIENT("Calm Ambient", "Soft slow emerald glow across dark and light themes"),
+    SNOW_GLOBE("Snow Globe", "Gentle drifting snowfall ambience for dark and light themes"),
+    STUDY_FOCUS("Minimal Waves", "Subtle flowing atmospheric lines"),
 }
 
 /**
@@ -120,25 +124,28 @@ fun AmbientBackgroundLayer(
     val reducedMotion = PocketPilotThemeTokens.motion.reducedMotion
     if (mode == AmbientMode.OFF || !isVisible || reducedMotion) return
 
-    var phase by remember(mode) { mutableFloatStateOf(0f) }
-    LaunchedEffect(mode, isVisible, reducedMotion) {
-        while (isVisible && !reducedMotion) {
-            delay(50L)
-            phase = (phase + 0.015f) % (2f * PI.toFloat())
-        }
-    }
+    val infiniteTransition = rememberInfiniteTransition()
+    val phaseState = infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI.toFloat()),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+    )
 
     val particles = remember {
-        List(28) { idx ->
+        List(16) { idx ->
             Triple(
                 ((idx * 37) % 100) / 100f,
                 ((idx * 53) % 100) / 100f,
-                1.5f + (idx % 3) * 0.8f,
+                1.5f + (idx % 3) * 0.7f,
             )
         }
     }
 
     Canvas(modifier = modifier.fillMaxSize()) {
+        val phase = phaseState.value
         when (mode) {
             AmbientMode.OFF -> Unit
             AmbientMode.CALM_AMBIENT -> {

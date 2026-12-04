@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +19,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,9 +31,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 import kotlin.math.max
@@ -52,7 +59,17 @@ fun CashFlowBarChart(
     modifier: Modifier = Modifier,
 ) {
     val colors = PocketPilotThemeTokens.colors
+    val motion = PocketPilotThemeTokens.motion
     if (points.isEmpty()) return
+
+    var appeared by remember(points) { mutableStateOf(motion.reducedMotion) }
+    LaunchedEffect(points, motion.reducedMotion) {
+        appeared = true
+    }
+    val progress by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0f,
+        animationSpec = tween(durationMillis = motion.chartIntroMs),
+    )
 
     val maxMinor = max(1L, points.maxOf { max(it.incomeMinor, it.expenseMinor) })
 
@@ -65,13 +82,24 @@ fun CashFlowBarChart(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(150.dp),
+                .height(156.dp),
         ) {
             val slotWidth = size.width / points.size
-            val barWidth = (slotWidth * 0.28f).coerceIn(10f, 28f)
-            val gap = barWidth * 0.35f
+            val barWidth = (slotWidth * 0.26f).coerceIn(8f, 24f)
+            val gap = barWidth * 0.32f
+            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
 
-            // Subtle baseline
+            listOf(0.25f, 0.5f, 0.75f).forEach { ratio ->
+                val y = size.height * ratio
+                drawLine(
+                    color = colors.cardBorder.copy(alpha = 0.65f),
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = 1f,
+                    pathEffect = dashEffect,
+                )
+            }
+
             drawLine(
                 color = colors.cardBorder,
                 start = Offset(0f, size.height),
@@ -81,21 +109,25 @@ fun CashFlowBarChart(
 
             points.forEachIndexed { index, point ->
                 val centerX = slotWidth * index + slotWidth / 2f
-                val incomeHeight = (point.incomeMinor.toFloat() / maxMinor.toFloat()) * (size.height - 8f)
-                val expenseHeight = (point.expenseMinor.toFloat() / maxMinor.toFloat()) * (size.height - 8f)
+                val incomeHeight = (point.incomeMinor.toFloat() / maxMinor.toFloat()) * (size.height - 10f) * progress
+                val expenseHeight = (point.expenseMinor.toFloat() / maxMinor.toFloat()) * (size.height - 10f) * progress
 
-                drawRoundRect(
-                    color = colors.incomeGreen,
-                    topLeft = Offset(centerX - barWidth - gap / 2f, size.height - incomeHeight),
-                    size = Size(barWidth, incomeHeight),
-                    cornerRadius = CornerRadius(6f, 6f),
-                )
-                drawRoundRect(
-                    color = colors.expenseCoral,
-                    topLeft = Offset(centerX + gap / 2f, size.height - expenseHeight),
-                    size = Size(barWidth, expenseHeight),
-                    cornerRadius = CornerRadius(6f, 6f),
-                )
+                if (incomeHeight > 0f) {
+                    drawRoundRect(
+                        color = colors.incomeGreen,
+                        topLeft = Offset(centerX - barWidth - gap / 2f, size.height - incomeHeight),
+                        size = Size(barWidth, incomeHeight),
+                        cornerRadius = CornerRadius(6f, 6f),
+                    )
+                }
+                if (expenseHeight > 0f) {
+                    drawRoundRect(
+                        color = colors.expenseCoral,
+                        topLeft = Offset(centerX + gap / 2f, size.height - expenseHeight),
+                        size = Size(barWidth, expenseHeight),
+                        cornerRadius = CornerRadius(6f, 6f),
+                    )
+                }
             }
         }
 
@@ -106,8 +138,11 @@ fun CashFlowBarChart(
             points.forEach { point ->
                 Text(
                     text = point.label,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = PocketPilotThemeTokens.numeric.label,
                     color = colors.textMuted,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -122,27 +157,40 @@ fun ExpenseDonutChart(
     modifier: Modifier = Modifier,
 ) {
     val colors = PocketPilotThemeTokens.colors
+    val motion = PocketPilotThemeTokens.motion
     val total = slices.sumOf { it.amountMinor }.coerceAtLeast(1L)
 
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
+    var appeared by remember(slices) { mutableStateOf(motion.reducedMotion) }
+    LaunchedEffect(slices, motion.reducedMotion) {
+        appeared = true
+    }
+    val progress by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0f,
+        animationSpec = tween(durationMillis = motion.chartIntroMs),
+    )
+
+    val donutSlot: @Composable () -> Unit = {
         Box(
-            modifier = Modifier.size(132.dp),
+            modifier = Modifier.size(134.dp),
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.size(124.dp)) {
-                val strokeWidth = 22.dp.toPx()
+                val strokeWidth = 20.dp.toPx()
+                drawArc(
+                    color = colors.elevatedSurface,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Butt),
+                )
                 var startAngle = -90f
                 slices.forEach { slice ->
-                    val sweep = (slice.amountMinor.toFloat() / total.toFloat()) * 360f
+                    val sweep = (slice.amountMinor.toFloat() / total.toFloat()) * 360f * progress
                     if (sweep > 0f) {
                         drawArc(
                             color = slice.color,
                             startAngle = startAngle,
-                            sweepAngle = (sweep - 3f).coerceAtLeast(1f),
+                            sweepAngle = (sweep - 2.5f).coerceAtLeast(1f),
                             useCenter = false,
                             style = Stroke(width = strokeWidth, cap = StrokeCap.Butt),
                         )
@@ -150,22 +198,31 @@ fun ExpenseDonutChart(
                     }
                 }
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.width(80.dp),
+            ) {
                 Text(
                     text = centerTitle,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = PocketPilotThemeTokens.numeric.label.copy(fontWeight = FontWeight.Bold),
                     color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = centerSubtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
+    }
 
+    val legendSlot: @Composable (Modifier) -> Unit = { legMod ->
         Column(
-            modifier = Modifier.weight(1f),
+            modifier = legMod,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             slices.forEach { slice ->
@@ -175,6 +232,7 @@ fun ExpenseDonutChart(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -188,14 +246,41 @@ fun ExpenseDonutChart(
                             text = slice.name,
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = slice.formattedAmount,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        style = PocketPilotThemeTokens.numeric.label.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.textPrimary,
+                        maxLines = 1,
                     )
                 }
+            }
+        }
+    }
+
+    // Responsive layout: stack vertically on narrow Android screens (< 340dp) so legend never collides!
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        if (maxWidth < 340.dp) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                donutSlot()
+                legendSlot(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                donutSlot()
+                legendSlot(Modifier.weight(1f))
             }
         }
     }
@@ -208,9 +293,10 @@ fun GoalProgressBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = PocketPilotThemeTokens.colors
+    val motion = PocketPilotThemeTokens.motion
     val animated by animateFloatAsState(
         targetValue = progressFraction.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 450),
+        animationSpec = tween(durationMillis = motion.progressMs),
     )
 
     Box(

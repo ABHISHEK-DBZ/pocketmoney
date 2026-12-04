@@ -21,15 +21,18 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,9 +50,15 @@ import com.pocketpilot.core.ui.components.MetricBadge
 import com.pocketpilot.core.ui.components.PocketCard
 import com.pocketpilot.core.ui.components.PocketConfirmDialog
 import com.pocketpilot.core.ui.components.PocketEmptyState
+import com.pocketpilot.core.ui.components.PocketPageHeader
 import com.pocketpilot.core.ui.components.PocketPrimaryButton
 import com.pocketpilot.core.ui.components.PocketSecondaryButton
 import com.pocketpilot.core.ui.components.PocketTextField
+import com.pocketpilot.core.ui.components.PocketToggle
+import com.pocketpilot.core.ui.components.PocketResponsivePage
+import com.pocketpilot.core.ui.motion.PocketAnimatedProgressBar
+import com.pocketpilot.core.ui.motion.PocketAnimatedScoreRing
+import com.pocketpilot.core.ui.motion.PocketPhysicsReveal
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 import com.pocketpilot.data.repository.FinanceRepository
 import com.pocketpilot.domain.goals.ContributionFrequency
@@ -62,6 +71,7 @@ import com.pocketpilot.domain.goals.SavingsGoal
 import com.pocketpilot.domain.model.FinancialAccount
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SavingsGoalsScreen(
     evaluations: List<GoalEvaluation>,
@@ -83,32 +93,29 @@ fun SavingsGoalsScreen(
     var pendingDeleteContribution by remember { mutableStateOf<GoalContribution?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    PocketResponsivePage(
+        modifier = modifier,
+        verticalSpacing = 14.dp,
     ) {
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text("Savings Goals", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-                    Text(
-                        "Earmarked milestones & contribution history (separate from account transfers)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textMuted,
+        item(key = "header") {
+            PocketPageHeader(
+                title = "Savings Goals",
+                subtitle = "Track milestones & account-linked contributions",
+            )
+        }
+
+        if (evaluations.isNotEmpty()) {
+            item(key = "new_goal") {
+                PocketPhysicsReveal(index = 1) {
+                    PocketPrimaryButton(
+                        text = "+ New Goal",
+                        onClick = {
+                            editingGoal = null
+                            showGoalEditor = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                PocketPrimaryButton(
-                    text = "New Goal",
-                    onClick = {
-                        editingGoal = null
-                        showGoalEditor = true
-                    },
-                )
             }
         }
 
@@ -118,10 +125,14 @@ fun SavingsGoalsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Active & Paused Goals (${evaluations.size})", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                Text("Goals (${evaluations.size})", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Show archived", style = MaterialTheme.typography.labelMedium, color = colors.textMuted)
-                    Switch(checked = showArchived, onCheckedChange = onToggleShowArchived)
+                    PocketToggle(
+                        checked = showArchived,
+                        onCheckedChange = onToggleShowArchived,
+                        contentDescriptionText = "Show archived goals",
+                    )
                 }
             }
         }
@@ -160,15 +171,27 @@ fun SavingsGoalsScreen(
                 PocketCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        PocketAnimatedScoreRing(
+                            progress = eval.progressBasisPoints / 10_000f,
+                            accentColor = statusColor,
+                            size = 54.dp,
+                            strokeWidth = 5.dp,
+                        ) {
+                            Text(
+                                text = "${eval.progressPercent}%",
+                                style = PocketPilotThemeTokens.numeric.label.copy(fontWeight = FontWeight.Bold),
+                                color = colors.textPrimary,
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            Text(goal.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text(goal.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                                 MetricBadge(text = goal.status.label, containerColor = statusColor, contentColor = statusColor)
                                 MetricBadge(
                                     text = "${goal.priority.label} Priority",
@@ -176,12 +199,64 @@ fun SavingsGoalsScreen(
                                     contentColor = colors.infoBlue,
                                 )
                             }
-                            if (goal.description.isNotBlank()) {
-                                Text(goal.description, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                        }
+                    }
+                    if (goal.description.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(goal.description, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PocketAnimatedProgressBar(
+                        progress = eval.progressBasisPoints / 10_000f,
+                        color = statusColor,
+                        height = 8.dp,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "${goal.currentSavedAmount.format(masked = isSensitiveHidden)} / ${goal.targetAmount.format(masked = isSensitiveHidden)}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = "Left: ${eval.remainingAmount.format(masked = isSensitiveHidden)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.textMuted,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Est. ${eval.estimatedCompletionLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.infoBlue,
+                            )
+                            eval.highestMilestone?.let {
+                                Text(
+                                    text = "Milestone: ${it.label}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.emeraldAccent,
+                                )
                             }
                         }
-
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (goal.status == GoalStatus.ACTIVE && activeAccounts.isNotEmpty()) {
+                                PocketSecondaryButton(
+                                    text = "+ Contribute",
+                                    onClick = { contributingGoal = goal },
+                                )
+                            }
                             if (goal.status != GoalStatus.ARCHIVED && goal.status != GoalStatus.COMPLETED) {
                                 IconButton(onClick = {
                                     val next = if (goal.status == GoalStatus.PAUSED) GoalStatus.ACTIVE else GoalStatus.PAUSED
@@ -209,57 +284,6 @@ fun SavingsGoalsScreen(
                             IconButton(onClick = { pendingDeleteGoal = goal }) {
                                 Icon(Icons.Outlined.Delete, contentDescription = "Delete goal", tint = colors.expenseCoral)
                             }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    GoalProgressBar(
-                        progressFraction = eval.progressBasisPoints / 10_000f,
-                        accentColor = statusColor,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "${goal.currentSavedAmount.format(masked = isSensitiveHidden)} / ${goal.targetAmount.format(masked = isSensitiveHidden)} (${eval.progressPercent}%)",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textPrimary,
-                        )
-                        Text(
-                            text = "Remaining: ${eval.remainingAmount.format(masked = isSensitiveHidden)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.textMuted,
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Text(
-                                text = "Est. completion: ${eval.estimatedCompletionLabel}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.infoBlue,
-                            )
-                            eval.highestMilestone?.let {
-                                Text(
-                                    text = "Milestone: ${it.label}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.emeraldAccent,
-                                )
-                            }
-                        }
-                        if (goal.status == GoalStatus.ACTIVE && activeAccounts.isNotEmpty()) {
-                            PocketSecondaryButton(
-                                text = "+ Contribute",
-                                onClick = { contributingGoal = goal },
-                            )
                         }
                     }
 
@@ -302,46 +326,38 @@ fun SavingsGoalsScreen(
     }
 
     if (showGoalEditor) {
-        GoalEditorDialog(
+        CreateGoalWizard(
             initial = editingGoal,
-            onDismiss = {
+            onClose = {
                 showGoalEditor = false
                 editingGoal = null
             },
             onSave = { title, desc, template, target, initialSaved, freq, planned, priority ->
-                scope.launch {
-                    try {
-                        errorMessage = null
-                        if (editingGoal == null) {
-                            repository.createSavingsGoal(
-                                title = title,
-                                description = desc,
-                                template = template,
-                                targetAmount = target,
-                                initialSavedAmount = initialSaved,
-                                contributionFrequency = freq,
-                                plannedContribution = planned,
-                                priority = priority,
-                            )
-                        } else {
-                            repository.updateSavingsGoal(
-                                goalId = editingGoal!!.id,
-                                title = title,
-                                description = desc,
-                                template = template,
-                                targetAmount = target,
-                                targetDateEpochMs = editingGoal!!.targetDateEpochMs,
-                                contributionFrequency = freq,
-                                plannedContribution = planned,
-                                priority = priority,
-                                status = editingGoal!!.status,
-                            )
-                        }
-                        showGoalEditor = false
-                        editingGoal = null
-                    } catch (e: Throwable) {
-                        errorMessage = e.message ?: "Failed to save goal"
-                    }
+                errorMessage = null
+                if (editingGoal == null) {
+                    repository.createSavingsGoal(
+                        title = title,
+                        description = desc,
+                        template = template,
+                        targetAmount = target,
+                        initialSavedAmount = initialSaved,
+                        contributionFrequency = freq,
+                        plannedContribution = planned,
+                        priority = priority,
+                    )
+                } else {
+                    repository.updateSavingsGoal(
+                        goalId = editingGoal!!.id,
+                        title = title,
+                        description = desc,
+                        template = template,
+                        targetAmount = target,
+                        targetDateEpochMs = editingGoal!!.targetDateEpochMs,
+                        contributionFrequency = freq,
+                        plannedContribution = planned,
+                        priority = priority,
+                        status = editingGoal!!.status,
+                    )
                 }
             },
         )
@@ -395,7 +411,7 @@ fun SavingsGoalsScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun GoalEditorDialog(
     initial: SavingsGoal?,
@@ -425,68 +441,85 @@ private fun GoalEditorDialog(
     }
     var freq by remember { mutableStateOf(initial?.contributionFrequency ?: ContributionFrequency.MONTHLY) }
     var priority by remember { mutableStateOf(initial?.priority ?: GoalPriority.MEDIUM) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = colors.deepSurface,
-        title = { Text(if (initial == null) "Create Savings Goal" else "Edit Savings Goal", color = colors.textPrimary) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Template", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GoalTemplate.entries.forEach { t ->
-                        FilterChip(
-                            selected = template == t,
-                            onClick = {
-                                template = t
-                                if (initial == null && t != GoalTemplate.CUSTOM) {
-                                    title = t.defaultTitle
-                                    description = t.defaultDescription
-                                    targetText = t.suggestedTargetMajor.toString()
-                                }
-                            },
-                            label = { Text(t.label) },
-                        )
-                    }
-                }
-                PocketTextField(value = title, onValueChange = { title = it }, label = "Goal Title")
-                PocketTextField(value = description, onValueChange = { description = it }, label = "Description")
-                PocketTextField(value = targetText, onValueChange = { targetText = it }, label = "Target Amount (${currency.code})")
-                if (initial == null) {
-                    PocketTextField(value = initialSavedText, onValueChange = { initialSavedText = it }, label = "Initial Saved (${currency.code})")
-                }
-                PocketTextField(value = plannedText, onValueChange = { plannedText = it }, label = "Planned ${freq.label} Contribution")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ContributionFrequency.entries.forEach { f ->
-                        FilterChip(selected = freq == f, onClick = { freq = f }, label = { Text(f.label) })
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GoalPriority.entries.forEach { p ->
-                        FilterChip(selected = priority == p, onClick = { priority = p }, label = { Text(p.label) })
-                    }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = if (initial == null) "Create Savings Goal" else "Edit Savings Goal",
+                style = MaterialTheme.typography.headlineMedium,
+                color = colors.textPrimary,
+            )
+            Text("Choose a template or customize your target", style = MaterialTheme.typography.bodyMedium, color = colors.textMuted)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                GoalTemplate.entries.forEach { t ->
+                    FilterChip(
+                        selected = template == t,
+                        onClick = {
+                            template = t
+                            if (initial == null && t != GoalTemplate.CUSTOM) {
+                                title = t.defaultTitle
+                                description = t.defaultDescription
+                                targetText = t.suggestedTargetMajor.toString()
+                            }
+                        },
+                        label = { Text(t.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = colors.emeraldContainer,
+                            selectedLabelColor = colors.emeraldAccent,
+                        ),
+                    )
                 }
             }
-        },
-        confirmButton = {
-            PocketPrimaryButton(
-                text = "Save",
-                enabled = title.isNotBlank() && targetText.isNotBlank(),
-                onClick = {
-                    val target = Money.parse(targetText, currency)
-                    val initialSaved = Money.parse(initialSavedText.ifBlank { "0" }, currency)
-                    val planned = Money.parse(plannedText.ifBlank { "0" }, currency)
-                    onSave(title, description, template, target, initialSaved, freq, planned, priority)
-                },
-            )
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = colors.textMuted) }
-        },
-    )
+            PocketTextField(value = title, onValueChange = { title = it }, label = "Goal Title")
+            PocketTextField(value = description, onValueChange = { description = it }, label = "Description")
+            PocketTextField(value = targetText, onValueChange = { targetText = it }, label = "Target Amount (${currency.code})")
+            if (initial == null) {
+                PocketTextField(value = initialSavedText, onValueChange = { initialSavedText = it }, label = "Initial Saved (${currency.code})")
+            }
+            PocketTextField(value = plannedText, onValueChange = { plannedText = it }, label = "Planned ${freq.label} Contribution")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ContributionFrequency.entries.forEach { f ->
+                    FilterChip(selected = freq == f, onClick = { freq = f }, label = { Text(f.label) })
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GoalPriority.entries.forEach { p ->
+                    FilterChip(selected = priority == p, onClick = { priority = p }, label = { Text(p.label) })
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel", color = colors.textMuted) }
+                PocketPrimaryButton(
+                    text = "Save Goal",
+                    enabled = title.isNotBlank() && targetText.isNotBlank(),
+                    onClick = {
+                        val target = Money.parse(targetText, currency)
+                        val initialSaved = Money.parse(initialSavedText.ifBlank { "0" }, currency)
+                        val planned = Money.parse(plannedText.ifBlank { "0" }, currency)
+                        onSave(title, description, template, target, initialSaved, freq, planned, priority)
+                    },
+                    modifier = Modifier.weight(2f),
+                )
+            }
+        }
+    }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun GoalContributionDialog(
     goal: SavingsGoal,
@@ -498,43 +531,62 @@ private fun GoalContributionDialog(
     var accountId by remember { mutableStateOf(accounts.firstOrNull()?.id ?: "") }
     var amountText by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = colors.deepSurface,
-        title = { Text("Add Contribution to ${goal.title}", color = colors.textPrimary) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Source Account (${goal.targetAmount.currency.code})", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    accounts.forEach { acc ->
-                        FilterChip(
-                            selected = accountId == acc.id,
-                            onClick = { accountId = acc.id },
-                            label = { Text(acc.name) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = colors.emeraldContainer,
-                                selectedLabelColor = colors.emeraldAccent,
-                            ),
-                        )
-                    }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Add Contribution", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
+            Text("Goal: ${goal.title}", style = MaterialTheme.typography.bodyMedium, color = colors.emeraldAccent)
+            Text("Source Account (${goal.targetAmount.currency.code})", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                accounts.forEach { acc ->
+                    FilterChip(
+                        selected = accountId == acc.id,
+                        onClick = { accountId = acc.id },
+                        label = { Text(acc.name) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = colors.emeraldContainer,
+                            selectedLabelColor = colors.emeraldAccent,
+                        ),
+                    )
                 }
-                PocketTextField(value = amountText, onValueChange = { amountText = it }, label = "Contribution Amount")
-                PocketTextField(value = note, onValueChange = { note = it }, label = "Note (optional)")
             }
-        },
-        confirmButton = {
-            PocketPrimaryButton(
-                text = "Confirm",
-                enabled = accountId.isNotEmpty() && amountText.isNotBlank(),
-                onClick = {
-                    val money = Money.parse(amountText, goal.targetAmount.currency)
-                    onConfirm(accountId, money, note)
-                },
-            )
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = colors.textMuted) }
-        },
-    )
+            PocketTextField(value = amountText, onValueChange = { amountText = it }, label = "Contribution Amount")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("500", "1000", "2500", "5000", "10000").forEach { preset ->
+                    FilterChip(
+                        selected = amountText == preset,
+                        onClick = { amountText = preset },
+                        label = { Text("${goal.targetAmount.currency.symbol}$preset") },
+                    )
+                }
+            }
+            PocketTextField(value = note, onValueChange = { note = it }, label = "Note (optional)")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel", color = colors.textMuted) }
+                PocketPrimaryButton(
+                    text = "Confirm",
+                    enabled = accountId.isNotEmpty() && amountText.isNotBlank(),
+                    onClick = {
+                        val money = Money.parse(amountText, goal.targetAmount.currency)
+                        onConfirm(accountId, money, note)
+                    },
+                    modifier = Modifier.weight(2f),
+                )
+            }
+        }
+    }
 }

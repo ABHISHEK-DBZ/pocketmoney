@@ -1,0 +1,21 @@
+{
+  "name": "PocketPilot AI",
+  "short_name": "PocketPilot",
+  "description": "Plan. Track. Grow. AI-powered personal finance management.",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#09110E",
+  "theme_color": "#111C17",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.pocketpilot.MainActivity
+import com.pocketpilot.R
 import com.pocketpilot.data.db.AndroidDatabaseContext
 
 actual object ReminderScheduler {
@@ -54,8 +55,21 @@ actual object ReminderScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val itemsToPost = if (reminders.isEmpty()) {
+            listOf(
+                ScheduledReminder(
+                    dedupKey = "pocketpilot-active-check",
+                    title = "PocketPilot AI Alerts Active",
+                    body = "Bill reminders and budget alerts are enabled on this device.",
+                    triggerAtEpochMs = System.currentTimeMillis(),
+                ),
+            )
+        } else {
+            reminders.take(5)
+        }
+
         var posted = 0
-        reminders.take(5).forEach { reminder ->
+        itemsToPost.forEach { reminder ->
             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 android.app.Notification.Builder(context, CHANNEL_ID)
             } else {
@@ -63,7 +77,7 @@ actual object ReminderScheduler {
                 android.app.Notification.Builder(context)
             }
             val notification = builder
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(reminder.title)
                 .setContentText(reminder.body)
                 .setContentIntent(pendingIntent)

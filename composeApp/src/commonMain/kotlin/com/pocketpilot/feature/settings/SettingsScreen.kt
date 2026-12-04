@@ -2,6 +2,8 @@ package com.pocketpilot.feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,16 +28,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.pocketpilot.core.money.CurrencyCode
 import com.pocketpilot.core.ui.components.AmbientMode
+import com.pocketpilot.core.ui.components.AmbientModeSelectorPanel
 import com.pocketpilot.core.ui.components.ConfirmationDialog
 import com.pocketpilot.core.ui.components.DestructiveButton
 import com.pocketpilot.core.ui.components.FilterBar
 import com.pocketpilot.core.ui.components.FormInput
 import com.pocketpilot.core.ui.components.MetricBadge
 import com.pocketpilot.core.ui.components.OfflineStatusBanner
+import com.pocketpilot.core.ui.components.PocketPageHeader
 import com.pocketpilot.core.ui.components.PocketPilotCard
+import com.pocketpilot.core.ui.components.PocketResponsivePage
 import com.pocketpilot.core.ui.components.PocketToggle
 import com.pocketpilot.core.ui.components.PrimaryButton
 import com.pocketpilot.core.ui.components.SecondaryButton
+import com.pocketpilot.core.ui.components.ThemeModeSelectorRow
+import com.pocketpilot.core.ui.motion.PocketPhysicsReveal
+import com.pocketpilot.core.ui.theme.AppThemeMode
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 import com.pocketpilot.data.repository.UserProfileSettingsState
 import com.pocketpilot.domain.legal.LegalDocument
@@ -45,11 +55,14 @@ import com.pocketpilot.domain.update.UpdateCheckResult
 import com.pocketpilot.domain.update.UpdateManager
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settings: UserProfileSettingsState,
     darkTheme: Boolean,
     onToggleTheme: (Boolean) -> Unit,
+    themeMode: AppThemeMode = if (darkTheme) AppThemeMode.DARK else AppThemeMode.LIGHT,
+    onThemeModeChange: (AppThemeMode) -> Unit = { mode -> onToggleTheme(mode == AppThemeMode.DARK) },
     onSaveSettings: suspend (UserProfileSettingsState) -> Unit,
     onEnableDemoWorkspace: suspend () -> Unit,
     onResetDemoWorkspace: suspend () -> Unit,
@@ -91,17 +104,14 @@ fun SettingsScreen(
     val releaseReadiness = remember(operatorConfig) { ReleaseReadinessChecker.evaluate(operatorConfig) }
     val legalDocs = remember(operatorConfig) { LegalDocumentRegistry.allDocuments(operatorConfig) }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    PocketResponsivePage(
+        modifier = modifier,
+        verticalSpacing = 14.dp,
     ) {
         item {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text("Settings, Privacy & Legal Centre", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-            Text(
-                "Using PocketPilot locally • Profile, Preferences, Privacy, Security, Updates & Legal",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.textMuted,
+            PocketPageHeader(
+                title = "Settings",
+                subtitle = "Preferences & appearance",
             )
         }
 
@@ -118,43 +128,73 @@ fun SettingsScreen(
             PocketPilotCard {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("1. My Profile & Cloud Status", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
-                        MetricBadge(text = "Local-Only", containerColor = colors.infoBlue, contentColor = colors.infoBlue)
+                        Text("Profile & Preferences", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
+                        MetricBadge(text = "On-Device", containerColor = colors.emeraldAccent, contentColor = colors.emeraldAccent)
                     }
-                    Text(
-                        "Using PocketPilot locally. Cloud registration is optional and never forced.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary,
-                    )
                     FormInput(
                         value = profileName,
                         onValueChange = { profileName = it },
-                        label = "Display name (optional)",
-                        placeholder = "Leave blank for neutral greeting",
+                        label = "Display Name",
+                        placeholder = "Your name",
                     )
 
                     HorizontalDivider(color = colors.cardBorder)
-                    Text("2. Preferences", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
                     Text("Preferred currency", style = MaterialTheme.typography.labelMedium, color = colors.textMuted)
-                    FilterBar(
-                        items = CurrencyCode.entries.map { "${it.code} (${it.symbol})" to (it == currency) },
-                        onSelect = { idx -> currency = CurrencyCode.entries[idx] },
-                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CurrencyCode.entries.forEach { code ->
+                            FilterChip(
+                                selected = code == currency,
+                                onClick = { currency = code },
+                                label = { Text("${code.code} (${code.symbol})") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = colors.emeraldContainer,
+                                    selectedLabelColor = colors.emeraldAccent,
+                                ),
+                            )
+                        }
+                    }
                     Text("First day of week", style = MaterialTheme.typography.labelMedium, color = colors.textMuted)
-                    FilterBar(
-                        items = listOf("MONDAY", "SUNDAY").map { it to (it == firstDayOfWeek) },
-                        onSelect = { idx -> firstDayOfWeek = listOf("MONDAY", "SUNDAY")[idx] },
-                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("MONDAY", "SUNDAY").forEach { day ->
+                            FilterChip(
+                                selected = day == firstDayOfWeek,
+                                onClick = { firstDayOfWeek = day },
+                                label = { Text(day) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = colors.emeraldContainer,
+                                    selectedLabelColor = colors.emeraldAccent,
+                                ),
+                            )
+                        }
+                    }
                     Text("Date display format", style = MaterialTheme.typography.labelMedium, color = colors.textMuted)
-                    FilterBar(
-                        items = listOf("YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY").map { it to (it == dateFormat) },
-                        onSelect = { idx -> dateFormat = listOf("YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY")[idx] },
-                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY").forEach { fmt ->
+                            FilterChip(
+                                selected = fmt == dateFormat,
+                                onClick = { dateFormat = fmt },
+                                label = { Text(fmt) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = colors.emeraldContainer,
+                                    selectedLabelColor = colors.emeraldAccent,
+                                ),
+                            )
+                        }
+                    }
                     Text("Emergency reserve target (months of expenses)", style = MaterialTheme.typography.labelMedium, color = colors.textMuted)
-                    FilterBar(
-                        items = listOf(3, 6, 9, 12).map { "$it months" to (it == reserveMonths) },
-                        onSelect = { idx -> reserveMonths = listOf(3, 6, 9, 12)[idx] },
-                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(3, 6, 9, 12).forEach { months ->
+                            FilterChip(
+                                selected = months == reserveMonths,
+                                onClick = { reserveMonths = months },
+                                label = { Text("$months months") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = colors.emeraldContainer,
+                                    selectedLabelColor = colors.emeraldAccent,
+                                ),
+                            )
+                        }
+                    }
                     PrimaryButton(
                         text = "Save Profile & Preferences",
                         onClick = {
@@ -181,50 +221,54 @@ fun SettingsScreen(
             }
         }
 
-        // 3. Appearance, Accessibility & Optional Ambient Mode
+        // 3. Appearance, Experience & Accessibility
         item {
-            PocketPilotCard {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("3. Appearance & Accessibility", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Dark Theme", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-                            Text("Quiet Confidence dark forest surface", style = MaterialTheme.typography.bodyMedium, color = colors.textMuted)
+            PocketPhysicsReveal(index = 2) {
+                PocketPilotCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("Appearance & Experience", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Theme", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                            ThemeModeSelectorRow(
+                                selected = themeMode,
+                                onSelect = { selected ->
+                                    onThemeModeChange(selected)
+                                    statusMessage = "Theme set to ${selected.label}."
+                                },
+                            )
                         }
-                        PocketToggle(
-                            checked = darkTheme,
-                            onCheckedChange = onToggleTheme,
-                            contentDescriptionText = "Dark theme",
-                        )
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Reduce Motion", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-                            Text("Disables transitions and pauses ambient backgrounds", style = MaterialTheme.typography.bodyMedium, color = colors.textMuted)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Background Ambience", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                            AmbientModeSelectorPanel(
+                                selected = ambientMode,
+                                onSelect = { selected ->
+                                    ambientMode = selected
+                                    scope.launch {
+                                        onSaveSettings(settings.copy(ambientMode = selected.name))
+                                        statusMessage = "Background ambience set to ${selected.label}."
+                                    }
+                                },
+                            )
                         }
-                        PocketToggle(
-                            checked = reducedMotion,
-                            onCheckedChange = { enabled ->
-                                reducedMotion = enabled
-                                scope.launch {
-                                    onSaveSettings(settings.copy(reducedMotion = enabled))
-                                    statusMessage = if (enabled) "Reduced motion enabled." else "Standard motion enabled."
-                                }
-                            },
-                            contentDescriptionText = "Reduce motion",
-                        )
-                    }
-                    Text("Ambient background (optional, pauses when Reduce Motion is on)", style = MaterialTheme.typography.labelMedium, color = colors.textMuted)
-                    FilterBar(
-                        items = AmbientMode.entries.map { it.label to (it == ambientMode) },
-                        onSelect = { idx ->
-                            ambientMode = AmbientMode.entries[idx]
-                            scope.launch {
-                                onSaveSettings(settings.copy(ambientMode = ambientMode.name))
-                                statusMessage = "Ambient appearance set to ${ambientMode.label}."
+                        HorizontalDivider(color = colors.cardBorder)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Reduce Motion (Accessibility)", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                                Text("Disables transitions and pauses ambient backgrounds", style = MaterialTheme.typography.bodyMedium, color = colors.textMuted)
                             }
-                        },
-                    )
+                            PocketToggle(
+                                checked = reducedMotion,
+                                onCheckedChange = { enabled ->
+                                    reducedMotion = enabled
+                                    scope.launch {
+                                        onSaveSettings(settings.copy(reducedMotion = enabled))
+                                        statusMessage = if (enabled) "Reduced motion enabled." else "Standard motion enabled."
+                                    }
+                                },
+                                contentDescriptionText = "Reduce motion",
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -234,8 +278,8 @@ fun SettingsScreen(
             PocketPilotCard {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("4. Notifications", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
-                        SecondaryButton(text = "Notification Centre", onClick = onOpenNotifications)
+                        Text("Notifications", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
+                        SecondaryButton(text = "Open Alerts", onClick = onOpenNotifications)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -262,35 +306,33 @@ fun SettingsScreen(
             }
         }
 
-        // 5. Privacy Centre (Data Inventory, Export, Local vs Cloud Deletion)
+        // Data & Privacy
         item {
             PocketPilotCard {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("5. Privacy Centre & Data Control", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Data & Privacy", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
                     Text(
-                        "All ledger reads/writes happen on-device first. Cloud sync and Cloud AI remain off unless explicitly consented.",
+                        "Your ledger stays privately on your device.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary,
                     )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SecondaryButton(
-                            text = if (showDataInventory) "Hide Data Inventory" else "View Data Inventory",
-                            onClick = { showDataInventory = !showDataInventory },
-                            modifier = Modifier.weight(1f),
-                        )
-                        SecondaryButton(
-                            text = "Export Safe CSV",
-                            onClick = { confirmCsvExport = true },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    SecondaryButton(
+                        text = if (showDataInventory) "Hide Data Summary" else "View Data Summary",
+                        onClick = { showDataInventory = !showDataInventory },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    SecondaryButton(
+                        text = "Export Transactions CSV",
+                        onClick = { confirmCsvExport = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     if (showDataInventory) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             LegalDocumentRegistry.dataInventory.forEach { item ->
                                 PocketPilotCard(containerColor = colors.elevatedSurface) {
                                     Text(item.category, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                                     Text(
-                                        "${item.storageLocation} • ${item.thirdPartyAccess} • ${item.deletionBehavior}",
+                                        "${item.storageLocation} • ${item.thirdPartyAccess}",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = colors.textMuted,
                                     )
@@ -300,16 +342,11 @@ fun SettingsScreen(
                     }
                     if (exportedCsvPreview != null) {
                         PocketPilotCard(containerColor = colors.elevatedSurface) {
-                            Text("Formula-Safe CSV Export Preview", style = MaterialTheme.typography.labelMedium, color = colors.emeraldAccent)
+                            Text("CSV Export Preview", style = MaterialTheme.typography.labelMedium, color = colors.emeraldAccent)
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(exportedCsvPreview!!.take(600), style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
                         }
                     }
-                    OfflineStatusBanner(
-                        statusLabel = "Local Wipe vs. Cloud Account Deletion",
-                        detail = "Wiping local data resets this device to an empty ledger. Cloud account deletion requires authenticated DELETE /api/v1/account when connected.",
-                        isWarning = true,
-                    )
                     DestructiveButton(
                         text = "Delete All Local Data",
                         onClick = { confirmLocalWipe = true },
@@ -319,114 +356,74 @@ fun SettingsScreen(
             }
         }
 
-        // 6, 7, 8, 9. Security, AI & Connected Services, Sync & Devices, Backup & Storage
+        // Quick Module Links (Full-width, zero truncation)
         item {
             PocketPilotCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("6–9. Security, AI, Sync & Backups", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
-                    Text(
-                        "Local SQLDelight SQLite is NOT full-DB encrypted (OS sandbox only). Exported backups use AES-GCM.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary,
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SecondaryButton(text = "Security & Sync", onClick = onOpenSecurity, modifier = Modifier.weight(1f))
-                        SecondaryButton(text = "Bank Links", onClick = onOpenBankConnections, modifier = Modifier.weight(1f))
-                        SecondaryButton(text = "AI Controls", onClick = onOpenAiAssistant, modifier = Modifier.weight(1f))
-                    }
+                    Text("Security & Connected Tools", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
+                    SecondaryButton(text = "Security, PIN & Backups", onClick = onOpenSecurity, modifier = Modifier.fillMaxWidth())
+                    SecondaryButton(text = "Bank & CSV Connections", onClick = onOpenBankConnections, modifier = Modifier.fillMaxWidth())
+                    SecondaryButton(text = "AI Assistant Settings", onClick = onOpenAiAssistant, modifier = Modifier.fillMaxWidth())
                 }
             }
         }
 
-        // Demo Workspace Isolation Controls
-        item {
-            PocketPilotCard(borderColor = if (settings.demoModeEnabled) colors.warningAmber.copy(alpha = 0.5f) else colors.cardBorder) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Demo Workspace (DEMO DATA)", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
-                        MetricBadge(
-                            text = if (settings.demoModeEnabled) "ACTIVE" else "OFF",
-                            containerColor = if (settings.demoModeEnabled) colors.warningAmber else colors.textMuted,
-                            contentColor = if (settings.demoModeEnabled) colors.warningAmber else colors.textMuted,
-                        )
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SecondaryButton(text = "Load Demo Data", onClick = { confirmDemoEnable = true }, modifier = Modifier.weight(1f))
+        // Clear legacy demo data if currently present
+        if (settings.demoModeEnabled) {
+            item {
+                PocketPilotCard(borderColor = colors.warningAmber.copy(alpha = 0.5f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Sample Data Cleanup", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                         DestructiveButton(
-                            text = "Reset Demo Data",
-                            enabled = settings.demoModeEnabled,
+                            text = "Remove Demo Data",
                             onClick = {
                                 scope.launch {
                                     onResetDemoWorkspace()
-                                    statusMessage = "Demo workspace cleared. Real user records remain untouched."
+                                    statusMessage = "Demo data removed."
                                 }
                             },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
             }
         }
 
-        // 10. Legal Centre & 11. Help & Support
+        // Legal & Policies
         item {
             PocketPilotCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("10–11. Legal Centre & Support (${legalDocs.size} docs)", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
-                        MetricBadge(
-                            text = if (releaseReadiness.isReadyForPublicRelease) "Operator Ready" else "Owner Fields Pending",
-                            containerColor = if (releaseReadiness.isReadyForPublicRelease) colors.incomeGreen else colors.warningAmber,
-                            contentColor = if (releaseReadiness.isReadyForPublicRelease) colors.incomeGreen else colors.warningAmber,
-                        )
-                    }
-                    if (!releaseReadiness.isReadyForPublicRelease) {
-                        Text(
-                            "Pending owner/legal details before store launch: ${releaseReadiness.missingFields.take(4).joinToString(", ")} (+${(releaseReadiness.missingFields.size - 4).coerceAtLeast(0)} more).",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.warningAmber,
-                        )
-                    }
+                    Text("Legal & Policies", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
                     FilterBar(
                         items = legalDocs.map { it.title to (selectedLegalDoc?.id == it.id) },
                         onSelect = { idx -> selectedLegalDoc = legalDocs[idx] },
                     )
                     selectedLegalDoc?.let { doc ->
                         PocketPilotCard(containerColor = colors.elevatedSurface) {
-                            Text("${doc.title} (v${doc.version})", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-                            Text("Region: ${doc.region} • Reviewed: ${doc.lastReviewedDate}", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+                            Text(doc.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(doc.content, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("Operator: ${doc.operatorName} • Contact: ${doc.contact}", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
                         }
                     }
                 }
             }
         }
 
-        // 12. About PocketPilot & Automatic Updates
+        // About PocketPilot AI
         item {
             PocketPilotCard {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("12. About & Application Updates", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
+                        Text("About PocketPilot AI", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
                         MetricBadge(
                             text = "v${PlatformUpdateProvider.installedVersion()}",
                             containerColor = colors.emeraldAccent,
                             contentColor = colors.emeraldAccent,
                         )
                     }
-                    Text("Channel: ${PlatformUpdateProvider.channelLabel()}", style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary)
-                    Text(PlatformUpdateProvider.supportSummary(), style = MaterialTheme.typography.bodyMedium, color = colors.textMuted)
-                    when (val res = updateCheckState) {
-                        is UpdateCheckResult.NotAvailable -> Text("Status: ${res.reason}", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-                        is UpdateCheckResult.UpToDate -> Text("Status: Up to date (${res.installedVersion}).", style = MaterialTheme.typography.bodyMedium, color = colors.incomeGreen)
-                        is UpdateCheckResult.UpdateAvailable -> Text("Update ${res.metadata.latestVersion} (${res.severity.name}): ${res.metadata.releaseNotes}", style = MaterialTheme.typography.bodyMedium, color = colors.infoBlue)
-                        is UpdateCheckResult.Error -> Text("Status: ${res.message}", style = MaterialTheme.typography.bodyMedium, color = colors.expenseCoral)
-                    }
+                    Text("Plan. Track. Grow.", style = MaterialTheme.typography.bodyMedium, color = colors.textMuted)
                     SecondaryButton(
-                        text = "Check Update Capability",
+                        text = "Check for Updates",
                         onClick = {
                             updateCheckState = UpdateManager.evaluateUpdate(metadata = null)
                             statusMessage = "Checked update channel (${PlatformUpdateProvider.channelLabel()})."

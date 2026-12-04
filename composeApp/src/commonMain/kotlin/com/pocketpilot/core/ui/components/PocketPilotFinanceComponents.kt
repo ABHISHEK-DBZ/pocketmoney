@@ -50,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pocketpilot.core.money.Money
+import com.pocketpilot.core.ui.charts.CategoryAvatarIcon
+import com.pocketpilot.core.ui.motion.AnimatedCurrencyAmount
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 
 @Composable
@@ -116,30 +118,36 @@ fun CurrencyAmount(
     modifier: Modifier = Modifier,
 ) {
     val style = if (large) PocketPilotThemeTokens.numeric.display else PocketPilotThemeTokens.numeric.body
-    Text(
-        text = if (masked) amount.format(masked = true) else "$prefix${amount.format(masked = false)}",
-        style = style,
-        color = color,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier,
-    )
+    if (large) {
+        AnimatedCurrencyAmount(
+            amount = amount,
+            masked = masked,
+            prefix = prefix,
+            color = color,
+            style = style,
+            modifier = modifier,
+        )
+    } else {
+        Text(
+            text = if (masked) amount.format(masked = true) else "$prefix${amount.format(masked = false)}",
+            style = style,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = modifier,
+        )
+    }
 }
 
 @Composable
 fun FinancialTrendBadge(
     deltaPercent: Double?,
-    insufficientHistoryLabel: String = "Not enough history for comparison",
+    insufficientHistoryLabel: String = "",
     modifier: Modifier = Modifier,
 ) {
     val colors = PocketPilotThemeTokens.colors
     if (deltaPercent == null) {
-        MetricBadge(
-            text = insufficientHistoryLabel,
-            containerColor = colors.textMuted,
-            contentColor = colors.textSecondary,
-            modifier = modifier,
-        )
         return
     }
     val positive = deltaPercent >= 0.0
@@ -321,21 +329,11 @@ fun TransactionRow(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = accentColor.copy(alpha = 0.14f),
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = when {
-                            isTransfer -> "Transfer"
-                            isIncome -> "Income"
-                            else -> "Expense"
-                        },
-                        tint = accentColor,
-                        modifier = Modifier.padding(8.dp).size(18.dp),
-                    )
-                }
+                CategoryAvatarIcon(
+                    categoryName = subtitle.substringBefore(" •").ifBlank { title },
+                    isIncome = isIncome,
+                    size = 40.dp,
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
@@ -459,11 +457,20 @@ fun BudgetProgress(
     }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, modifier = Modifier.weight(1f))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "${spent.format(masked = masked)} / ${limit.format(masked = masked)} ($utilizationPercent%)",
                 style = PocketPilotThemeTokens.numeric.label,
                 color = barColor,
+                maxLines = 1,
             )
         }
         LinearProgressIndicator(
@@ -496,7 +503,15 @@ fun GoalProgressCard(
     )
     PocketPilotCard(modifier = modifier, onClick = onClick) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(name, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, modifier = Modifier.weight(1f))
+            Text(
+                text = name,
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
             MetricBadge(
                 text = "$progressPercent%",
                 containerColor = if (progressPercent >= 100) colors.incomeGreen else colors.emeraldAccent,
@@ -511,9 +526,22 @@ fun GoalProgressCard(
             trackColor = colors.secondarySurface,
         )
         Spacer(modifier = Modifier.height(6.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("${saved.format(masked = masked)} of ${target.format(masked = masked)}", style = PocketPilotThemeTokens.numeric.label, color = colors.textSecondary)
-            Text(timelineLabel, style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "${saved.format(masked = masked)} of ${target.format(masked = masked)}",
+                style = PocketPilotThemeTokens.numeric.label,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = timelineLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textMuted,
+                maxLines = 1,
+            )
         }
     }
 }

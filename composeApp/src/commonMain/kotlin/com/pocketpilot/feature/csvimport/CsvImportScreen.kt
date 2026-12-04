@@ -44,6 +44,7 @@ import com.pocketpilot.core.ui.components.PocketLoadingState
 import com.pocketpilot.core.ui.components.PocketPrimaryButton
 import com.pocketpilot.core.ui.components.PocketSecondaryButton
 import com.pocketpilot.core.ui.components.PocketTextField
+import com.pocketpilot.core.ui.components.PocketResponsivePage
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 import com.pocketpilot.data.repository.FinanceRepository
 import com.pocketpilot.domain.csv.CsvColumnMapping
@@ -131,52 +132,42 @@ fun CsvImportScreen(
         }
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    PocketResponsivePage(
+        modifier = modifier,
+        verticalSpacing = 14.dp,
     ) {
         item {
-            Spacer(modifier = Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column {
-                    Text("CSV Statement Importer", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-                    Text(
-                        "Preview, map columns, validate, and confirm before saving",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textMuted,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PocketSecondaryButton(
-                        text = "Load Sample",
-                        onClick = {
-                            fileName = "sample_bank_statement.csv"
-                            overrideMapping = null
-                            importResult = null
-                            rawCsvText = SAMPLE_BANK_CSV
-                        },
-                    )
-                    PocketPrimaryButton(
-                        text = "Select CSV File",
-                        onClick = {
-                            scope.launch {
-                                val picked = CsvFilePicker.pickCsvFile()
-                                if (picked != null) {
-                                    fileName = picked.fileName
-                                    overrideMapping = null
-                                    importResult = null
-                                    rawCsvText = picked.content
-                                } else {
-                                    errorMessage = "No file selected (you can also paste CSV text or load the sample below)."
-                                }
+                PocketSecondaryButton(
+                    text = "Load Sample",
+                    onClick = {
+                        fileName = "sample_bank_statement.csv"
+                        overrideMapping = null
+                        importResult = null
+                        rawCsvText = SAMPLE_BANK_CSV
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                PocketPrimaryButton(
+                    text = "Select CSV File",
+                    onClick = {
+                        scope.launch {
+                            val picked = CsvFilePicker.pickCsvFile()
+                            if (picked != null) {
+                                fileName = picked.fileName
+                                overrideMapping = null
+                                importResult = null
+                                rawCsvText = picked.content
+                            } else {
+                                errorMessage = "No file selected."
                             }
-                        },
-                    )
-                }
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
 
@@ -191,7 +182,7 @@ fun CsvImportScreen(
         } else {
             item {
                 PocketCard(modifier = Modifier.fillMaxWidth()) {
-                    Text("1. Target Account & Parsing Settings", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                    Text("Account & Format", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                     Spacer(modifier = Modifier.height(8.dp))
                     Text("Target Account", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

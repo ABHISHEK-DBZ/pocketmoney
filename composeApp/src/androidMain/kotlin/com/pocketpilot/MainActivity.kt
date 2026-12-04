@@ -4,22 +4,24 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.speech.RecognizerIntent
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import com.pocketpilot.data.db.AndroidDatabaseContext
 import com.pocketpilot.domain.csv.AndroidCsvPickerBridge
 import com.pocketpilot.domain.csv.PickedCsvFile
+import com.pocketpilot.domain.security.AndroidBiometricBridge
 import com.pocketpilot.domain.voice.AndroidSpeechBridge
 import com.pocketpilot.domain.voice.SpeechRecognitionResult
 import kotlinx.coroutines.CompletableDeferred
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private var pendingCsvDeferred: CompletableDeferred<PickedCsvFile?>? = null
     private var pendingSpeechDeferred: CompletableDeferred<SpeechRecognitionResult>? = null
 
@@ -58,6 +60,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val requestNotificationsPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { /* handled when scheduling reminders */ }
+
     private val openCsvLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
@@ -78,6 +84,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AndroidDatabaseContext.init(applicationContext)
+        AndroidBiometricBridge.register(this)
         AndroidCsvPickerBridge.register { deferred ->
             pendingCsvDeferred?.complete(null)
             pendingCsvDeferred = deferred
@@ -92,6 +99,13 @@ class MainActivity : ComponentActivity() {
                 launchSpeechIntent(deferred)
             } else {
                 requestMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            val hasNotifPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!hasNotifPerm) {
+                requestNotificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
         enableEdgeToEdge()

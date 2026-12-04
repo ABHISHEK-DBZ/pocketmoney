@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -34,15 +35,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pocketpilot.core.money.Money
+import com.pocketpilot.core.ui.charts.CategoryAvatarIcon
+import com.pocketpilot.core.ui.components.CurrencyAmount
+import com.pocketpilot.core.ui.components.FilterBar
 import com.pocketpilot.core.ui.components.MetricBadge
 import com.pocketpilot.core.ui.components.PocketCard
 import com.pocketpilot.core.ui.components.PocketConfirmDialog
 import com.pocketpilot.core.ui.components.PocketEmptyState
+import com.pocketpilot.core.ui.components.PocketPageHeader
 import com.pocketpilot.core.ui.components.PocketPrimaryButton
 import com.pocketpilot.core.ui.components.PocketSecondaryButton
 import com.pocketpilot.core.ui.components.PocketTextField
+import com.pocketpilot.core.ui.components.PocketResponsivePage
+import com.pocketpilot.core.ui.motion.PocketPhysicsReveal
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 import com.pocketpilot.data.repository.FinanceRepository
 import com.pocketpilot.domain.model.Category
@@ -79,33 +87,36 @@ fun TransactionsScreen(
 
     val activeAccounts = accounts.filter { !it.isArchived }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    PocketResponsivePage(
+        modifier = modifier,
+        verticalSpacing = 12.dp,
     ) {
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text("Transactions", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-                    Text("All income & expenses persisted in SQLDelight", style = MaterialTheme.typography.bodyMedium, color = colors.textMuted)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(key = "header") {
+            PocketPageHeader(
+                title = "Transactions",
+                subtitle = "Search, filter & manage your ledger",
+            )
+        }
+
+        item(key = "actions") {
+            PocketPhysicsReveal(index = 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     PocketSecondaryButton(
-                        text = "CSV",
+                        text = "Export CSV",
                         onClick = { exportedCsv = repository.exportTransactionsCsv(transactions) },
+                        modifier = Modifier.weight(1f),
                     )
                     PocketPrimaryButton(
-                        text = "Add",
+                        text = "+ Add Entry",
                         enabled = activeAccounts.isNotEmpty() && categories.isNotEmpty(),
                         onClick = {
                             editingTx = null
                             showEditor = true
                         },
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -115,41 +126,31 @@ fun TransactionsScreen(
             PocketTextField(
                 value = filter.query,
                 onValueChange = { onFilterChange(filter.copy(query = it)) },
-                label = "Search title, category, notes, or tags",
+                label = "Search transactions…",
             )
         }
 
         item {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                FilterChip(
-                    selected = filter.kind == null,
-                    onClick = { onFilterChange(filter.copy(kind = null)) },
-                    label = { Text("All") },
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterBar(
+                    items = listOf(
+                        "All" to (filter.kind == null),
+                        "Income" to (filter.kind == TransactionKind.INCOME),
+                        "Expenses" to (filter.kind == TransactionKind.EXPENSE),
+                    ),
+                    onSelect = { idx ->
+                        val nextKind = when (idx) {
+                            1 -> TransactionKind.INCOME
+                            2 -> TransactionKind.EXPENSE
+                            else -> null
+                        }
+                        onFilterChange(filter.copy(kind = nextKind))
+                    },
                 )
-                FilterChip(
-                    selected = filter.kind == TransactionKind.INCOME,
-                    onClick = { onFilterChange(filter.copy(kind = TransactionKind.INCOME)) },
-                    label = { Text("Income") },
+                FilterBar(
+                    items = TransactionSort.entries.map { it.label to (sort == it) },
+                    onSelect = { idx -> onSortChange(TransactionSort.entries[idx]) },
                 )
-                FilterChip(
-                    selected = filter.kind == TransactionKind.EXPENSE,
-                    onClick = { onFilterChange(filter.copy(kind = TransactionKind.EXPENSE)) },
-                    label = { Text("Expenses") },
-                )
-                TransactionSort.entries.forEach { s ->
-                    FilterChip(
-                        selected = sort == s,
-                        onClick = { onSortChange(s) },
-                        label = { Text("Sort: ${s.label}") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = colors.emeraldContainer,
-                            selectedLabelColor = colors.emeraldAccent,
-                        ),
-                    )
-                }
             }
         }
 
@@ -175,63 +176,83 @@ fun TransactionsScreen(
             }
         } else {
             items(transactions, key = { it.id }) { tx ->
-                PocketCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                PocketCard(modifier = Modifier.fillMaxWidth().animateItem()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Row 1: Category Avatar + Title + 1-line Amount (zero wrapping)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            CategoryAvatarIcon(
+                                categoryName = tx.categoryName,
+                                isIncome = tx.kind == TransactionKind.INCOME,
+                                size = 40.dp,
+                            )
+                            Text(
+                                text = tx.title,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            CurrencyAmount(
+                                amount = tx.amount,
+                                masked = isSensitiveHidden,
+                                prefix = if (tx.kind == TransactionKind.INCOME) "+" else "-",
+                                color = if (tx.kind == TransactionKind.INCOME) colors.incomeGreen else colors.expenseCoral,
+                            )
+                        }
+
+                        // Row 2: Category badge + Account/Tags + Edit/Delete actions
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text(tx.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                                 MetricBadge(
                                     text = tx.categoryName,
                                     containerColor = colors.infoBlue,
                                     contentColor = colors.infoBlue,
                                 )
+                                Text(
+                                    text = buildString {
+                                        append(tx.accountName)
+                                        if (!tx.subcategory.isNullOrBlank()) append(" • ${tx.subcategory}")
+                                        if (tx.tags.isNotEmpty()) append(" • #${tx.tags.joinToString(" #")}")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                            Text(
-                                text = buildString {
-                                    append(tx.accountName)
-                                    if (!tx.subcategory.isNullOrBlank()) append(" • ${tx.subcategory}")
-                                    if (tx.tags.isNotEmpty()) append(" • #${tx.tags.joinToString(" #")}")
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textMuted,
-                            )
-                            if (tx.notes.isNotBlank()) {
-                                Text(tx.notes, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = {
+                                    editingTx = tx
+                                    showEditor = true
+                                }) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = "Edit transaction", tint = colors.textSecondary)
+                                }
+                                IconButton(onClick = { pendingDelete = tx }) {
+                                    Icon(Icons.Outlined.Delete, contentDescription = "Delete transaction", tint = colors.expenseCoral)
+                                }
                             }
                         }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
+                        if (tx.notes.isNotBlank()) {
                             Text(
-                                text = if (tx.kind == TransactionKind.INCOME) {
-                                    tx.amount.format(includeSign = true, masked = isSensitiveHidden)
-                                } else {
-                                    (-tx.amount).format(masked = isSensitiveHidden)
-                                },
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (tx.kind == TransactionKind.INCOME) colors.incomeGreen else colors.textPrimary,
+                                text = tx.notes,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            IconButton(onClick = {
-                                editingTx = tx
-                                showEditor = true
-                            }) {
-                                Icon(Icons.Outlined.Edit, contentDescription = "Edit transaction", tint = colors.textSecondary)
-                            }
-                            IconButton(onClick = { pendingDelete = tx }) {
-                                Icon(Icons.Outlined.Delete, contentDescription = "Delete transaction", tint = colors.expenseCoral)
-                            }
                         }
                     }
                 }

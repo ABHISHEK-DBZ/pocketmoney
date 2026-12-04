@@ -16,12 +16,15 @@ import com.pocketpilot.domain.notifications.AppNotificationItem
 import com.pocketpilot.domain.notifications.NotificationEngine
 import com.pocketpilot.domain.wellness.WellnessEngine
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
@@ -229,7 +232,10 @@ class DashboardViewModel(
                             aiSummary = aiInsight,
                         )
                     }
-                }.collect {}
+                }
+                    .conflate()
+                    .flowOn(Dispatchers.Default)
+                    .collect {}
             }
         }
     }

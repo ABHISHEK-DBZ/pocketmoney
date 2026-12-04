@@ -24,6 +24,7 @@ import com.pocketpilot.core.ui.components.NotificationItem
 import com.pocketpilot.core.ui.components.OfflineStatusBanner
 import com.pocketpilot.core.ui.components.PocketPilotCard
 import com.pocketpilot.core.ui.components.SecondaryButton
+import com.pocketpilot.core.ui.components.PocketResponsivePage
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 import com.pocketpilot.domain.notifications.AppNotificationItem
 
@@ -42,9 +43,9 @@ fun NotificationCentreScreen(
     val colors = PocketPilotThemeTokens.colors
     val unreadCount = notifications.count { !it.isRead }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    PocketResponsivePage(
+        modifier = modifier,
+        verticalSpacing = 12.dp,
     ) {
         item {
             Spacer(modifier = Modifier.height(4.dp))
@@ -54,9 +55,9 @@ fun NotificationCentreScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Notification Centre", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
+                    Text("Notifications", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
                     Text(
-                        text = if (unreadCount > 0) "$unreadCount unread alert(s)" else "All caught up",
+                        text = if (unreadCount > 0) "$unreadCount unread" else "All caught up",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textMuted,
                     )
@@ -68,31 +69,20 @@ fun NotificationCentreScreen(
         }
 
         item {
-            OfflineStatusBanner(
-                statusLabel = if (notificationsEnabled) "Platform Notification Status" else "In-App Alerts Only",
-                detail = "$platformCapabilityMessage Push service not configured (local reminders & in-app alerts only).",
-                isWarning = !notificationsEnabled,
-            )
-        }
-
-        item {
-            PocketPilotCard(containerColor = colors.elevatedSurface) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SecondaryButton(text = "Sync OS Reminders", onClick = onTestLocalReminders, modifier = Modifier.weight(1f))
-                    SecondaryButton(text = "Alert Settings", onClick = onOpenSettings, modifier = Modifier.weight(1f))
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SecondaryButton(text = "Send Test Alert", onClick = onTestLocalReminders, modifier = Modifier.weight(1f))
+                SecondaryButton(text = "Settings", onClick = onOpenSettings, modifier = Modifier.weight(1f))
             }
         }
 
         if (notifications.isEmpty()) {
             item {
                 EmptyState(
-                    title = "No notifications yet",
-                    description = "Upcoming bills, overdue reminders, budget 80%/100% alerts, savings milestones, and sync conflicts appear here automatically.",
+                    title = "You're all caught up",
+                    description = "Bill reminders, budget warnings, and goal milestones appear here.",
                     icon = Icons.Outlined.NotificationsOff,
                 )
             }

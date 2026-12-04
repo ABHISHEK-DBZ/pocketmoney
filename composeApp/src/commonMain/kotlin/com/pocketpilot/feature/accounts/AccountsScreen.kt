@@ -1,6 +1,8 @@
 package com.pocketpilot.feature.accounts
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -10,6 +12,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -37,15 +47,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pocketpilot.core.money.CurrencyCode
 import com.pocketpilot.core.money.Money
+import com.pocketpilot.core.ui.components.CurrencyAmount
 import com.pocketpilot.core.ui.components.MetricBadge
 import com.pocketpilot.core.ui.components.PocketCard
 import com.pocketpilot.core.ui.components.PocketEmptyState
+import com.pocketpilot.core.ui.components.PocketPageHeader
 import com.pocketpilot.core.ui.components.PocketPrimaryButton
 import com.pocketpilot.core.ui.components.PocketSecondaryButton
 import com.pocketpilot.core.ui.components.PocketTextField
+import com.pocketpilot.core.ui.components.PocketToggle
+import com.pocketpilot.core.ui.components.PocketResponsivePage
+import com.pocketpilot.core.ui.motion.PocketPhysicsReveal
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 import com.pocketpilot.data.repository.FinanceRepository
 import com.pocketpilot.domain.model.AccountSummary
@@ -75,70 +91,83 @@ fun AccountsScreen(
 
     val activeAccounts = accounts.filter { !it.isArchived }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    PocketResponsivePage(
+        modifier = modifier,
+        verticalSpacing = 14.dp,
     ) {
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text("Accounts & Transfers", style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
-                    Text(
-                        "Assets and credit liabilities tracked separately",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textMuted,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(key = "header") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PocketPageHeader(
+                    title = "Accounts",
+                    subtitle = "Assets, wallets & credit cards",
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     PocketSecondaryButton(
                         text = "Transfer",
                         onClick = { showTransferDialog = true },
                         enabled = activeAccounts.size >= 2,
+                        modifier = Modifier.weight(1f),
                     )
                     PocketPrimaryButton(
-                        text = "Add Account",
+                        text = "+ Add Account",
                         onClick = { showCreateDialog = true },
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PocketCard(modifier = Modifier.weight(1f)) {
-                    Text("Total Assets", style = MaterialTheme.typography.labelMedium, color = colors.textMuted)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        summary.totalAssets.format(masked = isSensitiveHidden),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = colors.incomeGreen,
-                    )
+            val heroGradient = Brush.linearGradient(
+                colors = listOf(Color(0xFF071F15), Color(0xFF0E3E2A), Color(0xFF165B3E)),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(heroGradient)
+                        .padding(18.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "NET WORTH",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f),
+                        )
+                        CurrencyAmount(
+                            amount = summary.netWorth,
+                            masked = isSensitiveHidden,
+                            large = true,
+                            color = Color.White,
+                        )
+                    }
                 }
-                PocketCard(modifier = Modifier.weight(1f)) {
-                    Text("Credit Liabilities", style = MaterialTheme.typography.labelMedium, color = colors.textMuted)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        summary.totalLiabilities.format(masked = isSensitiveHidden),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = colors.expenseCoral,
-                    )
-                }
-                PocketCard(modifier = Modifier.weight(1f)) {
-                    Text("Net Worth", style = MaterialTheme.typography.labelMedium, color = colors.textMuted)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        summary.netWorth.format(masked = isSensitiveHidden),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = colors.textPrimary,
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PocketCard(modifier = Modifier.weight(1f)) {
+                        Text("Total Assets", style = MaterialTheme.typography.labelSmall, color = colors.textMuted, maxLines = 1)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        CurrencyAmount(
+                            amount = summary.totalAssets,
+                            masked = isSensitiveHidden,
+                            color = colors.incomeGreen,
+                        )
+                    }
+                    PocketCard(modifier = Modifier.weight(1f)) {
+                        Text("Credit Liabilities", style = MaterialTheme.typography.labelSmall, color = colors.textMuted, maxLines = 1)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        CurrencyAmount(
+                            amount = summary.totalLiabilities,
+                            masked = isSensitiveHidden,
+                            color = colors.expenseCoral,
+                        )
+                    }
                 }
             }
         }
@@ -163,7 +192,11 @@ fun AccountsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("Show archived", style = MaterialTheme.typography.labelMedium, color = colors.textMuted)
-                    Switch(checked = showArchived, onCheckedChange = onToggleShowArchived)
+                    PocketToggle(
+                        checked = showArchived,
+                        onCheckedChange = onToggleShowArchived,
+                        contentDescriptionText = "Show archived accounts",
+                    )
                 }
             }
         }
@@ -179,73 +212,135 @@ fun AccountsScreen(
             }
         } else {
             items(accounts, key = { it.id }) { account ->
-                PocketCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val cardGradient = when {
+                    account.isArchived -> listOf(Color(0xFF28322E), Color(0xFF1D2421))
+                    account.type == AccountType.SAVINGS -> listOf(Color(0xFF0E3D29), Color(0xFF1A6B47))
+                    account.type == AccountType.CURRENT -> listOf(Color(0xFF122B4A), Color(0xFF1E4F85))
+                    account.type == AccountType.CREDIT -> listOf(Color(0xFF4A1D24), Color(0xFF8C3540))
+                    account.type == AccountType.WALLET -> listOf(Color(0xFF2B224B), Color(0xFF4F3E8A))
+                    else -> listOf(Color(0xFF153636), Color(0xFF235C5C))
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Brush.linearGradient(cardGradient))
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.14f),
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.05f),
+                                ),
+                            ),
+                        )
+                        .padding(18.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Row(
+                                modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
+                                // Minimal metallic card chip accent
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 26.dp, height = 18.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color.White.copy(alpha = 0.24f)),
+                                )
                                 Text(
                                     text = account.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = colors.textPrimary,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
-                                MetricBadge(
-                                    text = account.type.label,
-                                    containerColor = if (account.isLiability) colors.expenseCoral else colors.infoBlue,
-                                    contentColor = if (account.isLiability) colors.expenseCoral else colors.infoBlue,
-                                )
-                                if (account.isArchived) {
-                                    MetricBadge(
-                                        text = "Archived",
-                                        containerColor = colors.textMuted,
-                                        contentColor = colors.textMuted,
-                                    )
-                                }
                             }
-                            if (account.creditLimit != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White.copy(alpha = 0.18f),
+                            ) {
                                 Text(
-                                    text = "Credit limit: ${account.creditLimit.format(masked = isSensitiveHidden)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textMuted,
+                                    text = if (account.isArchived) "Archived" else account.type.label,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         }
 
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom,
                         ) {
-                            Column(horizontalAlignment = Alignment.End) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = if (account.isLiability) "Owed" else "Balance",
+                                    text = if (account.isLiability) "CURRENTLY OWED" else "AVAILABLE BALANCE",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textMuted,
+                                    color = Color.White.copy(alpha = 0.72f),
                                 )
-                                Text(
-                                    text = account.currentBalance.format(masked = isSensitiveHidden),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = if (account.isLiability) colors.expenseCoral else colors.incomeGreen,
+                                CurrencyAmount(
+                                    amount = account.currentBalance,
+                                    masked = isSensitiveHidden,
+                                    large = true,
+                                    color = Color.White,
                                 )
-                            }
-                            IconButton(onClick = { editingAccount = account }) {
-                                Icon(Icons.Outlined.Edit, contentDescription = "Edit account", tint = colors.textSecondary)
-                            }
-                            IconButton(onClick = {
-                                scope.launch {
-                                    repository.setAccountArchived(account.id, !account.isArchived)
+                                if (account.creditLimit != null) {
+                                    Text(
+                                        text = "Credit limit: ${account.creditLimit.format(masked = isSensitiveHidden)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
-                            }) {
-                                Icon(
-                                    imageVector = if (account.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
-                                    contentDescription = if (account.isArchived) "Unarchive" else "Archive",
-                                    tint = colors.textMuted,
-                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    onClick = { editingAccount = account },
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Outlined.Edit,
+                                            contentDescription = "Edit account",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = {
+                                        scope.launch {
+                                            repository.setAccountArchived(account.id, !account.isArchived)
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (account.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                                            contentDescription = if (account.isArchived) "Unarchive" else "Archive",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -255,7 +350,7 @@ fun AccountsScreen(
 
         item {
             Text(
-                "Internal Transfers (Excluded from Income & Expenses)",
+                "Recent Transfers",
                 style = MaterialTheme.typography.titleMedium,
                 color = colors.textPrimary,
             )

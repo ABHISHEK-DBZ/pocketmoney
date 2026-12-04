@@ -67,8 +67,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.pocketpilot.core.ui.motion.pocketSpringPress
 import com.pocketpilot.core.ui.theme.PocketPilotThemeTokens
 
 @Composable
@@ -85,15 +87,9 @@ fun PocketPilotCard(
     val border = BorderStroke(1.dp, borderColor)
     if (onClick != null) {
         val interactionSource = remember { MutableInteractionSource() }
-        val pressed by interactionSource.collectIsPressedAsState()
-        val motion = PocketPilotThemeTokens.motion
-        val scale by animateFloatAsState(
-            targetValue = if (pressed && !motion.reducedMotion) 0.985f else 1f,
-            animationSpec = tween(durationMillis = motion.buttonPressMs),
-        )
         Surface(
             onClick = onClick,
-            modifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale },
+            modifier = modifier.pocketSpringPress(interactionSource, pressedScale = 0.982f),
             shape = shape,
             color = containerColor,
             border = border,
@@ -139,10 +135,14 @@ fun PrimaryButton(
     isLoading: Boolean = false,
 ) {
     val colors = PocketPilotThemeTokens.colors
+    val interactionSource = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .pocketSpringPress(interactionSource, pressedScale = 0.965f),
         enabled = enabled && !isLoading,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(PocketPilotThemeTokens.radii.input),
         colors = ButtonDefaults.buttonColors(
             containerColor = colors.emeraldAccent,
@@ -159,7 +159,13 @@ fun PrimaryButton(
             )
             Spacer(modifier = Modifier.width(8.dp))
         }
-        Text(text = text, style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -180,10 +186,14 @@ fun SecondaryButton(
     enabled: Boolean = true,
 ) {
     val colors = PocketPilotThemeTokens.colors
+    val interactionSource = remember { MutableInteractionSource() }
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .pocketSpringPress(interactionSource, pressedScale = 0.97f),
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(PocketPilotThemeTokens.radii.input),
         border = BorderStroke(1.dp, colors.cardBorder),
         colors = ButtonDefaults.outlinedButtonColors(
@@ -191,7 +201,13 @@ fun SecondaryButton(
             disabledContentColor = colors.textMuted,
         ),
     ) {
-        Text(text = text, style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -212,10 +228,14 @@ fun DestructiveButton(
     isLoading: Boolean = false,
 ) {
     val colors = PocketPilotThemeTokens.colors
+    val interactionSource = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .pocketSpringPress(interactionSource, pressedScale = 0.965f),
         enabled = enabled && !isLoading,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(PocketPilotThemeTokens.radii.input),
         colors = ButtonDefaults.buttonColors(
             containerColor = colors.expenseCoral,
@@ -232,7 +252,13 @@ fun DestructiveButton(
             )
             Spacer(modifier = Modifier.width(8.dp))
         }
-        Text(text = text, style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -485,6 +511,9 @@ fun MetricBadge(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
             color = contentColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
